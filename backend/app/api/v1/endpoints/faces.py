@@ -20,7 +20,7 @@ from app.services.audit_service import write_audit_log
 from app.services.realtime import realtime_service
 from app.services import face_policy
 from app.services.face_matcher import top_matches
-from app.services.object_storage import create_download_url, delete_object, read_object, upload_attendance_evidence
+from app.services.object_storage import create_download_url, delete_object, read_object, storage_configured, upload_attendance_evidence
 
 router = APIRouter()
 STAFF = [RoleEnum.ADMIN.value, RoleEnum.LECTURER.value]
@@ -258,7 +258,7 @@ def recognize_in_session(session, data: RecognitionRequest, db: Session, scanner
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     # Store evidence only once the check-in will be recorded; never retain every webcam frame.
-    evidence_uri, _checksum = upload_attendance_evidence(session_id, data.image_base64)
+    evidence_uri = upload_attendance_evidence(session_id, data.image_base64)[0] if storage_configured() else None
     record = AttendanceRecord(
         session_id=session_id,
         student_id=student_id,
@@ -280,7 +280,8 @@ def recognize_in_session(session, data: RecognitionRequest, db: Session, scanner
         db.rollback()
         # Two frames of the same student raced; drop the photo of the losing one.
         try:
-            delete_object(evidence_uri)
+            if evidence_uri:
+                delete_object(evidence_uri)
         except Exception:  # noqa: BLE001 - retention job is the fallback
             pass
         raise HTTPException(status_code=409, detail="Student has already checked in")

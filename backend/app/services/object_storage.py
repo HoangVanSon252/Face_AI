@@ -1,4 +1,5 @@
 import base64
+import logging
 import hashlib
 import re
 import time
@@ -12,10 +13,21 @@ from fastapi import HTTPException, status
 
 from app.core.config import settings
 
+logger = logging.getLogger(__name__)
+
 # Chỉ chấp nhận JPEG/PNG từ webcam; không nhận SVG, HTML hoặc file tùy ý.
 DATA_URL_PATTERN = re.compile(
     r"^data:(image/(?:jpeg|png));base64,([A-Za-z0-9+/=\s]+)$"
 )
+
+
+def storage_configured() -> bool:
+    """Evidence photos are optional: without object storage, check-ins are kept without a photo."""
+    return bool(
+        settings.OBJECT_STORAGE_ENDPOINT
+        and settings.OBJECT_STORAGE_ACCESS_KEY
+        and settings.OBJECT_STORAGE_SECRET_KEY
+    )
 
 
 def _client():
@@ -48,6 +60,9 @@ def ensure_bucket() -> None:
     Tạo bucket một lần nếu chưa tồn tại.
     Không public bucket: ảnh chỉ được truy cập qua Backend/presigned URL.
     """
+    if not storage_configured():
+        logger.warning("Object storage is not configured: attendance evidence photos will not be stored")
+        return
     client = _client()
 
     # Compose starts the S3 container first, but its API can need a few seconds.
