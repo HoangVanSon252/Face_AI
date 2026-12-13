@@ -10,6 +10,7 @@ import type {
   Subject,
 } from '../types'
 import {
+  ApiError,
   httpClient,
   requestObjectUrl,
   setStoredToken,
@@ -1281,10 +1282,15 @@ export const faceService = {
     confidence: number
     faces: Array<{ bbox: number[]; confidence: number; landmarks: number[][] }>
     unavailable?: boolean
+    busy?: boolean
   }> => {
     try {
       return await httpClient.post('/api/v1/face/detect-frame', { image_base64 })
-    } catch {
+    } catch (error) {
+      // "Busy" only means the previous frames are still queued on a slow server.
+      if (error instanceof ApiError && error.status === 503 && /busy/i.test(error.message)) {
+        return { detected: false, face_count: 0, confidence: 0, faces: [], busy: true }
+      }
       // Not "no face": the recognition server could not be reached.
       return { detected: false, face_count: 0, confidence: 0, faces: [], unavailable: true }
     }

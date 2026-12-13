@@ -212,6 +212,7 @@ export function FaceRegistrationView({
   const recentPoseRef = useRef<{ yaw: number; pitch: number }[]>([])
   const holdRef = useRef<{ yaw: number; pitch: number }[]>([])
   const lastServerCheckRef = useRef(0)
+  const serverCheckInFlightRef = useRef(false)
   const lastLocalFaceAtRef = useRef(0)
   const stepClockRef = useRef({ index: -1, at: 0 })
   const captureLockRef = useRef(false)
@@ -343,11 +344,19 @@ export function FaceRegistrationView({
       } else {
         // No local detector, or it has not seen a usable face for a while (dim
         // light, glasses, low-end webcam): ask the server detector (InsightFace).
-        if (now - lastServerCheckRef.current < SERVER_CHECK_MS) return
-        lastServerCheckRef.current = now
+        // One frame at a time: a slow server (small CPU) would otherwise queue
+        // frames until it answers "busy" for all of them.
+        if (serverCheckInFlightRef.current || now - lastServerCheckRef.current < SERVER_CHECK_MS) return
         const frame = webcam.captureSnapshot(false)
         if (!frame) return
-        result = await faceService.detectFrame(frame)
+        serverCheckInFlightRef.current = true
+        try {
+          result = await faceService.detectFrame(frame)
+        } finally {
+          serverCheckInFlightRef.current = false
+          lastServerCheckRef.current = Date.now()
+        }
+        if ('busy' in result && result.busy) return
       }
       if (cancelled || !result) return
       const face = dominantFace(result)
