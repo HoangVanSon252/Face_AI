@@ -355,7 +355,9 @@ export function FaceRegistrationView({
         resetPose()
         setFaceInPosition(false)
         setPoseHint(
-          result.face_count > 1 && !face
+          'unavailable' in result && result.unavailable
+            ? 'Máy chủ nhận diện khuôn mặt chưa sẵn sàng — thử lại sau ít phút hoặc báo quản trị viên'
+            : result.face_count > 1 && !face
             ? 'Chỉ một người trong khung hình'
             : face
               ? `Mặt chưa rõ (${Math.round(face.confidence * 100)}%) — thêm ánh sáng, lại gần camera`

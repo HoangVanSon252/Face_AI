@@ -185,3 +185,22 @@ def test_recognition_asks_ai_for_the_nearest_face_but_enrollment_does_not(monkey
     ai_client.analyze_face("x" * 200, select_largest=True)
     assert "select_largest" not in sent[0]
     assert sent[1]["select_largest"] is True
+
+
+def test_detect_frame_reports_an_unreachable_ai_service_instead_of_no_face(monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    from app.services import ai_client
+
+    def down(*_args, **_kwargs):
+        raise HTTPException(status_code=503, detail="AI service is unavailable")
+
+    def bad_frame(*_args, **_kwargs):
+        raise HTTPException(status_code=422, detail="No face")
+
+    monkeypatch.setattr(ai_client, "_post", bad_frame)
+    assert ai_client.detect_faces_fast("data:image/jpeg;base64,AAAA") == {"face_count": 0, "faces": []}
+    monkeypatch.setattr(ai_client, "_post", down)
+    with pytest.raises(HTTPException) as err:
+        ai_client.detect_faces_fast("data:image/jpeg;base64,AAAA")
+    assert err.value.status_code == 503

@@ -210,7 +210,18 @@ export const WebcamCapture = forwardRef<WebcamCaptureHandle, WebcamCaptureProps>
         const tick = () => {
           if (cancelled) return
           const video = videoRef.current
-          const detection = video ? detectFacesInVideo(detector, video) : null
+          let detection: FrameDetection | null
+          try {
+            detection = video ? detectFacesInVideo(detector, video) : null
+          } catch (error) {
+            // Some browsers/GPUs cannot give MediaPipe a WebGL context ("activeTexture"
+            // of undefined). Stop the local detector; callers fall back to the server.
+            console.warn('Local face detector stopped, using the server detector', error)
+            localDetectorRef.current = false
+            detectionRef.current = null
+            draw(null)
+            return
+          }
           detectionRef.current = detection
           draw(detection)
           timer = window.setTimeout(tick, DETECTION_INTERVAL_MS)

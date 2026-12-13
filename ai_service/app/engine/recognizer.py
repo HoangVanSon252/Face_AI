@@ -12,7 +12,7 @@ def get_face_app() -> FaceAnalysis:
     # Only detection (bbox + 5-point kps) and ArcFace embeddings are used; the
     # 3D/106-point landmark and gender/age models would add CPU to every face.
     app = FaceAnalysis(
-        name="buffalo_l",
+        name=settings.FACE_MODEL_NAME,
         allowed_modules=["detection", "recognition"],
         providers=settings.model_providers_list,
         sess_options=session_options(),

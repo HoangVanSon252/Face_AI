@@ -76,5 +76,9 @@ def detect_faces_fast(image_base64: str) -> dict[str, Any]:
     """Fast face detector query for live webcam frame alignment check."""
     try:
         return _post("/api/v1/face/detect", image_base64, "Detection failed", timeout=8.0)
-    except HTTPException:
+    except HTTPException as exc:
+        # A bad frame is "no face"; an unreachable or failing AI service is not, and
+        # must surface (503) so the page can say so instead of "no face found".
+        if exc.status_code >= 500:
+            raise
         return {"face_count": 0, "faces": []}

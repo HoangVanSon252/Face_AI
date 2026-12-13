@@ -1280,11 +1280,13 @@ export const faceService = {
     face_count: number
     confidence: number
     faces: Array<{ bbox: number[]; confidence: number; landmarks: number[][] }>
+    unavailable?: boolean
   }> => {
     try {
       return await httpClient.post('/api/v1/face/detect-frame', { image_base64 })
     } catch {
-      return { detected: false, face_count: 0, confidence: 0, faces: [] }
+      // Not "no face": the recognition server could not be reached.
+      return { detected: false, face_count: 0, confidence: 0, faces: [], unavailable: true }
     }
   },
 
