@@ -151,9 +151,9 @@ def update_session(
     late = data.late_after_at or session.late_after_at
 
     if end <= start:
-        raise HTTPException(status_code=422, detail="scheduled_end_at must be after scheduled_start_at")
+        raise HTTPException(status_code=422, detail="Giờ kết thúc phải sau giờ bắt đầu")
     if late < start or late > end:
-        raise HTTPException(status_code=422, detail="late_after_at must be between scheduled_start_at and scheduled_end_at")
+        raise HTTPException(status_code=422, detail="Mốc tính trễ phải nằm giữa giờ bắt đầu và giờ kết thúc")
 
     old_start = session.scheduled_start_at
     updated = crud_attendance.update_session(db, session, data)

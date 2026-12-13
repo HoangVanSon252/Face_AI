@@ -783,6 +783,9 @@ export const sessionService = {
     const startLocal = new Date(`${localDateStr}T${data.startTime || '08:00'}:00`)
     const endLocal = new Date(`${localDateStr}T${data.endTime || '10:00'}:00`)
     const lateLocal = new Date(`${localDateStr}T${data.lateAfter || '08:15'}:00`)
+    // A session that runs past midnight (22:30 → 00:30) ends on the next day.
+    if (endLocal <= startLocal) endLocal.setDate(endLocal.getDate() + 1)
+    if (lateLocal < startLocal) lateLocal.setDate(lateLocal.getDate() + 1)
 
     const scheduledStart = startLocal.toISOString()
     const scheduledEnd = endLocal.toISOString()

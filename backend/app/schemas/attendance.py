@@ -43,7 +43,7 @@ class AttendanceSessionCreate(BaseModel):
     def end_must_follow_start(cls, value: datetime, info):
         start = info.data.get("scheduled_start_at")
         if start and value <= start:
-            raise ValueError("scheduled_end_at must be after scheduled_start_at")
+            raise ValueError("giờ kết thúc phải sau giờ bắt đầu")
         return value
 
     @field_validator("late_after_at")
@@ -52,9 +52,9 @@ class AttendanceSessionCreate(BaseModel):
         start = info.data.get("scheduled_start_at")
         end = info.data.get("scheduled_end_at")
         if start and value < start:
-            raise ValueError("late_after_at must not be before scheduled_start_at")
+            raise ValueError("mốc tính trễ không được trước giờ bắt đầu")
         if end and value > end:
-            raise ValueError("late_after_at must not be after scheduled_end_at")
+            raise ValueError("mốc tính trễ không được sau giờ kết thúc")
         return value
 
 
@@ -74,7 +74,7 @@ class AttendanceSessionUpdate(BaseModel):
     def end_must_follow_start(cls, value: datetime | None, info):
         start = info.data.get("scheduled_start_at")
         if start and value and value <= start:
-            raise ValueError("scheduled_end_at must be after scheduled_start_at")
+            raise ValueError("giờ kết thúc phải sau giờ bắt đầu")
         return value
 
     @field_validator("late_after_at")
@@ -83,9 +83,9 @@ class AttendanceSessionUpdate(BaseModel):
         start = info.data.get("scheduled_start_at")
         end = info.data.get("scheduled_end_at")
         if start and value and value < start:
-            raise ValueError("late_after_at must not be before scheduled_start_at")
+            raise ValueError("mốc tính trễ không được trước giờ bắt đầu")
         if end and value and value > end:
-            raise ValueError("late_after_at must not be after scheduled_end_at")
+            raise ValueError("mốc tính trễ không được sau giờ kết thúc")
         return value
 
 

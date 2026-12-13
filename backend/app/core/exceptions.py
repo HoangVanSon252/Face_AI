@@ -12,6 +12,7 @@ FIELD_LABELS = {
     "student_code": "Mã sinh viên", "lecturer_code": "Mã giảng viên", "role": "Vai trò",
     "name": "Tên", "room": "Phòng học", "exit_pin": "Mã PIN", "code": "Mã",
     "date_of_birth": "Ngày sinh", "phone": "Số điện thoại",
+    "scheduled_start_at": "Giờ bắt đầu", "scheduled_end_at": "Giờ kết thúc", "late_after_at": "Tính trễ sau",
 }
 
 
