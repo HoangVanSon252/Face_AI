@@ -11,6 +11,7 @@ from app.core.middleware import setup_middlewares
 from app.core.limiter import limiter
 from app.api.v1.api import api_router
 from app.core.exceptions import setup_exception_handler
+from app.core.request_log import RequestLogMiddleware
 from app.core.logging import setup_logging
 from app.services.realtime import realtime_service
 from app.services.ai_client import close_client
@@ -53,6 +54,8 @@ app.include_router(api_router, prefix=settings.API_V1_STR)
 # Prometheus metrics at /metrics (latency histograms per route template).
 # Nginx only proxies /api and /health, so this stays internal to the Docker network.
 app.add_middleware(MetricsMiddleware)
+# Outermost: sees the final status of every request, including crashes.
+app.add_middleware(RequestLogMiddleware)
 app.add_route("/metrics", metrics_endpoint, include_in_schema=False)
 
 @app.get("/")

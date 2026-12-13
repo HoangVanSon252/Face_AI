@@ -12,12 +12,14 @@ interface TopbarProps {
   role: Role
   currentUser: User
   onOpenMobileMenu: () => void
+  onOpenAccount?: () => void
 }
 
 const AVATAR_BG: Record<Role, string> = {
   student: 'bg-[#c96d58]',
   teacher: 'bg-[#148f83]',
   admin: 'bg-[#cc8b30]',
+  owner: 'bg-indigo-600',
 }
 
 function formatWhen(iso: string): string {
@@ -26,7 +28,7 @@ function formatWhen(iso: string): string {
   return d.toDateString() === new Date().toDateString() ? time : `${time} ${d.toLocaleDateString('vi-VN')}`
 }
 
-export function Topbar({ activeView, role, currentUser, onOpenMobileMenu }: TopbarProps) {
+export function Topbar({ activeView, role, currentUser, onOpenMobileMenu, onOpenAccount }: TopbarProps) {
   const [showNotifications, setShowNotifications] = useState(false)
   const [notifications, setNotifications] = useState<AppNotification[]>([])
   const { showToast } = useToast()
@@ -210,16 +212,19 @@ export function Topbar({ activeView, role, currentUser, onOpenMobileMenu }: Topb
           )}
         </div>
 
-        {/* Avatar */}
-        <div
+        {/* Avatar: opens the account page (profile, change password) */}
+        <button
+          type="button"
+          onClick={onOpenAccount}
           className={cn(
-            'w-8 h-8 rounded-xl grid place-items-center text-white text-xs font-bold',
+            'w-8 h-8 rounded-xl grid place-items-center text-white text-xs font-bold hover:ring-2 hover:ring-offset-1 hover:ring-teal-400 transition',
             AVATAR_BG[role]
           )}
-          title={currentUser.fullName}
+          title={`${currentUser.fullName} · Tài khoản & đổi mật khẩu`}
+          aria-label="Tài khoản và đổi mật khẩu"
         >
           {currentUser.avatar || currentUser.fullName.slice(0, 2).toUpperCase()}
-        </div>
+        </button>
       </div>
     </header>
   )

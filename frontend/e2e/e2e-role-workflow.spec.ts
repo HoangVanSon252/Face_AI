@@ -28,18 +28,18 @@ test.describe('Admin → lecturer → student workflow', () => {
       await page.locator('nav[aria-label="Điều hướng chính"] button:has-text("Học kỳ")').click()
       await expect(page).toHaveURL(/\/admin\/semesters$/)
       await page.getByRole('button', { name: 'Tạo học kỳ' }).first().click()
-      await page.fill('input[placeholder="VD: HK1-2026"]', `pw${stamp}`)
+      await page.fill('input[placeholder="VD: HK1-2026"]', `ze2epw${stamp}`)
       await page.fill('input[placeholder="Học kỳ 1 năm 2026-2027"]', `Học kỳ PW ${stamp}`)
       await page.locator('form select').selectOption('PLANNED')
       await page.locator('form').getByRole('button', { name: 'Tạo học kỳ' }).click()
       await expect(page.getByText(`PW${stamp}`).first()).toBeVisible({ timeout: 10000 })
       const semesters = await (await request.get('/api/v1/academic/semesters', { headers: admin })).json()
-      ids.semester = semesters.find((s: { code: string }) => s.code === `PW${stamp}`).id
+      ids.semester = semesters.find((s: { code: string }) => s.code === `ZE2EPW${stamp}`).id
 
       // Admin builds the ca học for the lecturer (the ca học UI is covered elsewhere).
-      const course = await (await request.post('/api/v1/academic/courses', { headers: admin, data: { course_code: `PW${stamp}`, course_name: `Môn quy trình ${stamp}`, credits: 3 } })).json()
+      const course = await (await request.post('/api/v1/academic/courses', { headers: admin, data: { course_code: `ZE2EPW${stamp}`, course_name: `Môn quy trình ${stamp}`, credits: 3 } })).json()
       ids.course = course.id
-      const section = await (await request.post('/api/v1/academic/sections', { headers: admin, data: { section_code: `PW-CA${stamp}`, course_id: course.id, semester_id: ids.semester, lecturer_id: 2, room: 'C-105' } })).json()
+      const section = await (await request.post('/api/v1/academic/sections', { headers: admin, data: { section_code: `ZE2EPW-CA${stamp}`, course_id: course.id, semester_id: ids.semester, lecturer_id: 2, room: 'C-105' } })).json()
       ids.section = section.id
       await request.post(`/api/v1/academic/sections/${section.id}/classes/D26QTKD01`, { headers: admin })
       // A session later today (or in a minute when it is almost midnight).
@@ -65,7 +65,10 @@ test.describe('Admin → lecturer → student workflow', () => {
       await page.locator('nav[aria-label="Điều hướng chính"] button:has-text("Lịch dạy")').click()
       await expect(page).toHaveURL(/\/schedule$/)
       await expect(page.getByText(`Buổi PW ${stamp}`).first()).toBeVisible({ timeout: 15000 })
-      await page.getByRole('button', { name: 'Mở điểm danh' }).first().click()
+      // Click the button of this test's session, not whichever session is listed first.
+      // The innermost element holding both the title and the button is that session's card.
+      const openButton = page.getByRole('button', { name: 'Mở điểm danh' })
+      await page.locator('div', { hasText: `Buổi PW ${stamp}` }).filter({ has: openButton }).last().locator(openButton).click()
       await expect(page).toHaveURL(new RegExp(`/sessions/${created.id}/live$`), { timeout: 15000 })
 
       // Student is told immediately and the timetable shows the open session.
@@ -73,6 +76,8 @@ test.describe('Admin → lecturer → student workflow', () => {
       await expect(student.getByText(`Đang mở điểm danh: Môn quy trình ${stamp}`).first()).toBeVisible({ timeout: 15000 })
       await studentContext.close()
     } finally {
+      // Closing the session records ABSENT rows, after which the API refuses to delete
+      // the ca học; the ZE2E codes let the global teardown purge it instead.
       // Signing out in the UI revokes earlier tokens, so clean up with fresh ones.
       admin.Authorization = `Bearer ${await token(request, 'admin', 'Admin@123456')}`
       teacher.Authorization = `Bearer ${await token(request, 'teacher', 'Teacher@123456')}`

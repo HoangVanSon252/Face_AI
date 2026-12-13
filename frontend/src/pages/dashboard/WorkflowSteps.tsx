@@ -13,6 +13,19 @@ interface Step {
   action: string
 }
 
+/** Admin only: catalogs made once and reused every semester (no order between them). */
+interface Prereq {
+  label: string
+  detail: string
+  done: boolean
+  view: View
+}
+
+interface Loaded {
+  steps: Step[]
+  prereqs?: Prereq[]
+}
+
 interface Props {
   role: Role
   currentUser: User
@@ -20,14 +33,15 @@ interface Props {
 }
 
 const TITLES: Record<Role, { title: string; hint: string }> = {
-  admin: { title: 'Quy trình thiết lập học kỳ', hint: 'Làm lần lượt; xong bước 5 giảng viên đã có thể mở điểm danh.' },
+  admin: { title: 'Quy trình thiết lập học kỳ', hint: 'Chuẩn bị danh mục nền một lần, sau đó làm 3 bước cho mỗi học kỳ. Xong bước 3, giảng viên có thể mở điểm danh.' },
   teacher: { title: 'Quy trình giảng dạy', hint: 'Từ ca học được phân công đến khi chốt kết quả điểm danh.' },
+  owner: { title: '', hint: '' },
   student: { title: 'Quy trình điểm danh của bạn', hint: 'Đăng ký khuôn mặt một lần, sau đó chỉ cần đứng trước camera lớp.' },
 }
 
 const get = <T,>(path: string) => httpClient.get<T>(path).catch(() => [] as unknown as T)
 
-async function loadSteps(role: Role, user: User): Promise<Step[]> {
+async function loadSteps(role: Role, user: User): Promise<Loaded> {
   if (role === 'admin') {
     const [semesters, users, classes, courses, sections, sessions] = await Promise.all([
       get<{ status: string }[]>('/api/v1/academic/semesters'),
@@ -39,13 +53,19 @@ async function loadSteps(role: Role, user: User): Promise<Step[]> {
     ])
     const lecturers = users.filter((u) => u.role === 'teacher').length
     const students = users.filter((u) => u.role === 'student').length
-    return [
-      { label: 'Học kỳ hiện tại', detail: semesters.some((s) => s.status === 'ACTIVE') ? 'Đã có học kỳ đang diễn ra' : `${semesters.length} học kỳ, chưa chọn học kỳ hiện tại`, done: semesters.some((s) => s.status === 'ACTIVE'), view: 'Học kỳ', action: 'Tạo học kỳ' },
-      { label: 'Tài khoản', detail: `${lecturers} giảng viên · ${students} sinh viên`, done: lecturers > 0 && students > 0, view: 'Người dùng', action: 'Thêm tài khoản' },
-      { label: 'Lớp hành chính', detail: `${classes.length} lớp sinh viên`, done: classes.length > 0, view: 'Lớp học', action: 'Tạo lớp' },
-      { label: 'Môn học & ca học', detail: `${courses.length} môn · ${sections.length} ca học`, done: sections.length > 0, view: 'Môn học', action: 'Mở ca học' },
-      { label: 'Thêm lớp & lập lịch', detail: `${sessions.length} buổi học đã lập`, done: sessions.length > 0, view: 'Môn học', action: 'Lập lịch' },
-    ]
+    const current = semesters.some((s) => s.status === 'ACTIVE')
+    return {
+      prereqs: [
+        { label: 'Tài khoản', detail: `${lecturers} GV · ${students} SV`, done: lecturers > 0 && students > 0, view: 'Người dùng' },
+        { label: 'Lớp hành chính', detail: `${classes.length} lớp`, done: classes.length > 0, view: 'Lớp học' },
+        { label: 'Môn học', detail: `${courses.length} môn`, done: courses.length > 0, view: 'Môn học' },
+      ],
+      steps: [
+        { label: 'Học kỳ hiện tại', detail: current ? 'Đã có học kỳ đang diễn ra' : `${semesters.length} học kỳ, chưa chọn học kỳ hiện tại`, done: current, view: 'Học kỳ', action: 'Tạo học kỳ' },
+        { label: 'Mở ca học', detail: `${sections.length} ca học (môn + giảng viên)`, done: sections.length > 0, view: 'Ca học', action: 'Mở ca học' },
+        { label: 'Thêm lớp & lập lịch', detail: `${sessions.length} buổi học đã lập`, done: sessions.length > 0, view: 'Ca học', action: 'Lập lịch' },
+      ],
+    }
   }
   if (role === 'teacher') {
     const [sections, sessions, records, appeals] = await Promise.all([
@@ -59,13 +79,13 @@ async function loadSteps(role: Role, user: User): Promise<Step[]> {
     const ran = sessions.filter((s) => s.status === 'OPEN' || s.status === 'CLOSED').length
     const pending = records.filter((r) => r.review_status === 'PENDING').length
     const open = appeals.filter((a) => a.status === 'PENDING').length
-    return [
-      { label: 'Ca học được phân công', detail: `${sections.length} ca học`, done: sections.length > 0, view: 'Môn học', action: 'Xem ca học' },
-      { label: 'Lịch buổi học', detail: `${sessions.length} buổi đã lập`, done: sessions.length > 0, view: 'Môn học', action: 'Lập lịch' },
+    return { steps: [
+      { label: 'Ca học được phân công', detail: `${sections.length} ca học`, done: sections.length > 0, view: 'Ca học', action: 'Xem ca học' },
+      { label: 'Lịch buổi học', detail: `${sessions.length} buổi đã lập`, done: sessions.length > 0, view: 'Ca học', action: 'Lập lịch' },
       { label: 'Mở điểm danh', detail: todayCount ? `Hôm nay còn ${todayCount} buổi chưa mở` : `${ran} buổi đã điểm danh`, done: todayCount === 0 && ran > 0, view: 'Lịch học', action: 'Lịch dạy' },
       { label: 'Duyệt kết quả', detail: pending ? `${pending} lượt chờ duyệt` : 'Không có lượt chờ duyệt', done: pending === 0, view: 'Điểm danh', action: 'Duyệt ngay' },
       { label: 'Khiếu nại', detail: open ? `${open} khiếu nại chờ xử lý` : 'Không có khiếu nại mới', done: open === 0, view: 'Khiếu nại', action: 'Xử lý' },
-    ]
+    ] }
   }
   const [sessions, records, appeals] = await Promise.all([
     get<{ status: string }[]>('/api/v1/sessions'),
@@ -73,18 +93,18 @@ async function loadSteps(role: Role, user: User): Promise<Step[]> {
     get<{ status: string }[]>('/api/v1/appeals/me'),
   ])
   const live = sessions.some((s) => s.status === 'OPEN')
-  return [
+  return { steps: [
     { label: 'Đăng ký khuôn mặt', detail: user.hasFaceRegistered ? 'Đã có hồ sơ khuôn mặt' : 'Bắt buộc trước buổi học đầu tiên', done: Boolean(user.hasFaceRegistered), view: 'Đăng ký khuôn mặt', action: 'Đăng ký' },
     { label: 'Xem lịch học', detail: `${sessions.length} buổi trong các ca học của bạn`, done: sessions.length > 0, view: 'Lịch học', action: 'Lịch học' },
     { label: 'Điểm danh trước camera', detail: live ? 'Đang có buổi mở điểm danh' : `${records.length} lượt đã ghi nhận`, done: records.length > 0 && !live, view: 'Lịch học', action: live ? 'Xem buổi đang mở' : 'Lịch học' },
     { label: 'Kiểm tra & khiếu nại', detail: appeals.some((a) => a.status === 'PENDING') ? 'Có khiếu nại đang chờ' : 'Xem lại kết quả từng buổi', done: records.length > 0 && !appeals.some((a) => a.status === 'PENDING'), view: 'Lịch sử điểm danh', action: 'Lịch sử' },
-  ]
+  ] }
 }
 
 export function WorkflowSteps({ role, currentUser, onNavigate }: Props) {
-  const [steps, setSteps] = useState<Step[] | null>(null)
+  const [loaded, setLoaded] = useState<Loaded | null>(null)
 
-  const load = useCallback(async () => setSteps(await loadSteps(role, currentUser)), [role, currentUser])
+  const load = useCallback(async () => setLoaded(await loadSteps(role, currentUser)), [role, currentUser])
 
   useEffect(() => {
     void load()
@@ -93,7 +113,9 @@ export function WorkflowSteps({ role, currentUser, onNavigate }: Props) {
     return () => window.removeEventListener('data:changed', onChange)
   }, [load])
 
-  if (!steps) return <div className="skeleton h-[148px]" />
+  if (!loaded) return <div className="skeleton h-[148px]" />
+  const { steps, prereqs } = loaded
+  const missingPrereqs = prereqs?.filter((p) => !p.done).length ?? 0
 
   const doneCount = steps.filter((s) => s.done).length
   const next = steps.findIndex((s) => !s.done)
@@ -108,10 +130,32 @@ export function WorkflowSteps({ role, currentUser, onNavigate }: Props) {
         </div>
         <span className="text-xs font-bold text-teal-700">{doneCount}/{steps.length} bước</span>
       </div>
+      {prereqs && (
+        <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 p-2.5">
+          <span className="px-1 text-[11px] font-bold uppercase tracking-wider text-slate-500">Danh mục nền</span>
+          {prereqs.map((p) => (
+            <button
+              key={p.label}
+              onClick={() => onNavigate(p.view)}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold ring-1 transition',
+                p.done ? 'bg-white text-teal-800 ring-teal-100 hover:ring-teal-300' : 'bg-amber-50 text-amber-800 ring-amber-200 hover:bg-amber-100'
+              )}
+            >
+              {p.done ? <Check size={13} /> : <span className="h-2 w-2 rounded-full bg-amber-500" />}
+              {p.label}
+              <span className="font-normal opacity-70">{p.detail}</span>
+            </button>
+          ))}
+          <span className="ml-auto px-1 text-[11px] text-slate-500">
+            {missingPrereqs ? `Còn thiếu ${missingPrereqs} mục, cần có trước bước 2` : 'Làm một lần, dùng lại mọi học kỳ'}
+          </span>
+        </div>
+      )}
       <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-100">
         <div className="h-full rounded-full bg-gradient-to-r from-teal-500 to-teal-700 transition-[width] duration-700 ease-out" style={{ width: `${(doneCount / steps.length) * 100}%` }} />
       </div>
-      <ol className={cn('stagger mt-4 grid gap-2.5', steps.length === 5 ? 'sm:grid-cols-2 lg:grid-cols-5' : 'sm:grid-cols-2 lg:grid-cols-4')}>
+      <ol className={cn('stagger mt-4 grid gap-2.5', steps.length === 5 ? 'sm:grid-cols-2 lg:grid-cols-5' : steps.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2 lg:grid-cols-4')}>
         {steps.map((step, index) => {
           const isNext = index === next
           return (

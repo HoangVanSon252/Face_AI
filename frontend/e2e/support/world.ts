@@ -13,12 +13,11 @@ export interface World {
 }
 
 export async function buildWorld(): Promise<World> {
-  const root = await Api.login(BOOTSTRAP_ADMIN.username, BOOTSTRAP_ADMIN.password)
+  // Admin accounts can no longer be created through the API (only the system owner or
+  // the server CLI can), so the suite works as the existing bootstrap admin.
+  const admin = await Api.login(BOOTSTRAP_ADMIN.username, BOOTSTRAP_ADMIN.password)
   const users = {} as Record<RoleKey, number>
-  users.admin = await createUser(root, 'admin')
-  await root.dispose()
-
-  const admin = await Api.login(ACCOUNTS.admin.username, PASSWORD)
+  users.admin = must(await admin.get('/api/v1/auth/me'), 200).id
   const k01 = must(await admin.post('/api/v1/academic/student-classes', { code: 'ZE2E-K01', name: 'Lớp E2E 01', department: 'Chính quy' }), 201)
   const k02 = must(await admin.post('/api/v1/academic/student-classes', { code: 'ZE2E-K02', name: 'Lớp E2E 02', department: 'Chính quy' }), 201)
   for (const key of ['gv', 'gv2', 'sv1', 'sv2', 'sv3'] as RoleKey[]) users[key] = await createUser(admin, key)

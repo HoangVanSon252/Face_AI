@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { canOpen, labelFor, parsePath, pathFor } from './lib/routes'
 import { Play, Radio, CalendarCheck, Clock3, MapPin, Plus } from 'lucide-react'
@@ -23,13 +23,22 @@ import { ComplaintView } from './pages/complaints/ComplaintView'
 import { ReportView } from './pages/reports/ReportView'
 import { UserManagementView } from './pages/admin/UserManagementView'
 import { AuditLogView } from './pages/admin/AuditLogView'
+import { OwnerConsole } from './pages/system/OwnerConsole'
 import { LoginView } from './pages/auth/LoginView'
 import { SemesterView } from './pages/admin/SemesterView'
 import { ScheduleView } from './pages/schedule/ScheduleView'
 import { WorkflowSteps } from './pages/dashboard/WorkflowSteps'
+import { ReviewQueueView } from './pages/teaching/ReviewQueueView'
+import { AttendanceAlertsView } from './pages/teaching/AttendanceAlertsView'
+import { AccountView } from './pages/account/AccountView'
 import { userWsClient } from './websocket/userWs'
+import { KioskApp } from './pages/kiosk/KioskApp'
+import { ScannerDevicesView } from './pages/admin/ScannerDevicesView'
 
 export default function App() {
+  const { pathname } = useLocation()
+  // The room scanner runs with a device token, never a user session.
+  if (pathname === '/kiosk' || pathname.startsWith('/kiosk/')) return <KioskApp />
   return (
     <ToastProvider>
       <MainApp />
@@ -132,6 +141,7 @@ function MainApp() {
         }
         setCurrentUser(finalUser)
         setRole(finalUser.role)
+        if (finalUser.role === 'owner') { setIsRestoringSession(false); return }
         refreshLogs()
         const [classes, sessions] = await Promise.all([
           classService.getClasses(),
@@ -153,8 +163,11 @@ function MainApp() {
   // Re-mounting the active data view is intentional: each page owns its query
   // lifecycle, so it re-reads the persisted API state rather than retaining a
   // second, manually synchronised client-side copy.
+  const isOwnerRef = useRef(false)
+  useEffect(() => { isOwnerRef.current = currentUser?.role === 'owner' }, [currentUser])
   useEffect(() => {
     const refreshAfterMutation = () => {
+      if (isOwnerRef.current) return
       setDataVersion((version) => version + 1)
       void refreshLogs()
       void (async () => {
@@ -191,6 +204,9 @@ function MainApp() {
     }
 
     const onForceLogout = (e: any) => {
+      // Not signed in: a 401 from the start-up session check only means "no saved
+      // session", not "your session expired". Nothing to log out from or announce.
+      if (!currentUser) return
       const message = e.detail?.message || 'Phiên làm việc đã kết thúc hoặc tài khoản không còn hiệu lực.'
       userWsClient.disconnect()
       setCurrentUser(null)
@@ -224,6 +240,8 @@ function MainApp() {
     }
     setCurrentUser(finalUser)
     setRole(finalUser.role)
+    // The system owner has no school data to load: its console fetches its own.
+    if (finalUser.role === 'owner') return
     const [classes, sessions] = await Promise.all([
       classService.getClasses(),
       sessionService.getSessions(),
@@ -257,6 +275,11 @@ function MainApp() {
         onLogin={handleLoginSuccess}
       />
     )
+  }
+
+  // The single system owner works in its own console, separate from the school app.
+  if (currentUser.role === 'owner') {
+    return <OwnerConsole currentUser={currentUser} onLogout={handleLogout} />
   }
 
   const goLive = (session: AttendanceSession) => {
@@ -342,7 +365,7 @@ function MainApp() {
     .filter((s) => s.scheduledStartAt && new Date(s.scheduledStartAt).toDateString() === todayKey && s.status === 'scheduled')
     .sort((a, b) => (a.scheduledStartAt || '').localeCompare(b.scheduledStartAt || ''))
   // These pages carry their own heading.
-  const ownHeading = ['Học kỳ', 'Lịch học', 'Môn học', 'Lớp học', 'Chi tiết phiên điểm danh'].includes(activeView)
+  const ownHeading = ['Học kỳ', 'Lịch học', 'Môn học', 'Ca học', 'Lớp học', 'Chi tiết phiên điểm danh', 'Duyệt điểm danh', 'Cảnh báo chuyên cần', 'Thiết bị điểm danh'].includes(activeView)
 
   return (
     <div className="min-h-screen bg-[#f5f8f8] bg-[radial-gradient(ellipse_at_top_right,rgba(20,143,131,0.07),transparent_55%)] text-[#172b35] font-sans antialiased lg:pl-[232px]">
@@ -361,7 +384,7 @@ function MainApp() {
         mobileOpen={mobileMenu}
         onCloseMobile={() => setMobileMenu(false)}
         onLogout={handleLogout}
-        badges={role === 'teacher' ? { 'Điểm danh': pendingLogs.length } : {}}
+        badges={role === 'teacher' ? { 'Duyệt điểm danh': pendingLogs.length } : {}}
         liveView={sessionOpen && activeSession ? (role === 'student' ? 'Lịch học' : role === 'teacher' ? 'Điểm danh' : undefined) : undefined}
       />
 
@@ -372,6 +395,7 @@ function MainApp() {
           role={role}
           currentUser={currentUser}
           onOpenMobileMenu={() => setMobileMenu(true)}
+          onOpenAccount={() => setActiveView('Tài khoản')}
         />
 
         <div key={location.pathname} className="animate-page-in p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
@@ -385,7 +409,9 @@ function MainApp() {
               </p>
               <h1 className={ownHeading ? 'hidden' : 'text-2xl font-bold tracking-tight text-slate-900 mt-1'}>{pageTitle}</h1>
               <p className={ownHeading ? 'hidden' : 'text-xs text-slate-500 mt-0.5'}>
-                {role === 'student'
+                {activeView === 'Tài khoản'
+                  ? 'Thông tin đăng nhập và bảo mật tài khoản của bạn.'
+                  : role === 'student'
                   ? 'Theo dõi lịch học, chuyên cần và dữ liệu nhận diện khuôn mặt của bạn.'
                   : role === 'admin'
                   ? 'Thiết lập học kỳ, môn học, ca học và theo dõi vận hành điểm danh.'
@@ -460,15 +486,17 @@ function MainApp() {
           )}
 
           {activeView === 'Học kỳ' && (
-            <SemesterView onGoToSubjects={() => setActiveView('Môn học')} />
+            <SemesterView onGoToSections={() => setActiveView('Ca học')} />
           )}
 
           {activeView === 'Lịch học' && (
             <ScheduleView role={role} currentUser={currentUser} onOpenLive={goLive} />
           )}
 
-          {activeView === 'Môn học' && (
+          {(activeView === 'Môn học' || activeView === 'Ca học') && (
             <ClassManagement
+              key={activeView}
+              mode={activeView === 'Ca học' ? 'sections' : 'subjects'}
               role={role}
               currentUser={currentUser}
               onStartAttendance={(classId, session) => {
@@ -556,6 +584,23 @@ function MainApp() {
 
           {activeView === 'Nhật ký kiểm toán' && (
             <AuditLogView key={`audit-${dataVersion}`} />
+          )}
+
+          {activeView === 'Thiết bị điểm danh' && <ScannerDevicesView />}
+
+          {activeView === 'Duyệt điểm danh' && <ReviewQueueView key={`review-${dataVersion}`} />}
+
+          {activeView === 'Cảnh báo chuyên cần' && <AttendanceAlertsView key={`alerts-${dataVersion}`} />}
+
+          {activeView === 'Tài khoản' && (
+            <AccountView
+              currentUser={currentUser}
+              role={role}
+              onSignedOut={() => {
+                userWsClient.disconnect()
+                void authService.logout().finally(() => setCurrentUser(null))
+              }}
+            />
           )}
         </div>
       </main>

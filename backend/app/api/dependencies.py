@@ -25,8 +25,16 @@ def get_db() -> Generator:
         db.close()
 
 
+# The system owner manages admin accounts only. Many school endpoints filter data for
+# lecturers and students and show everything to "anyone else", so instead of relying on
+# each of them, the owner's token is refused everywhere outside its own routes.
+OWNER_ALLOWED_PREFIXES = tuple(
+    f"{settings.API_V1_STR}{path}" for path in ("/system/", "/audit-logs", "/auth/")
+)
+
+
 def get_current_user(
-    db: Session = Depends(get_db), token: str = Depends(oauth2_scheme)
+    request: Request, db: Session = Depends(get_db), token: str = Depends(oauth2_scheme)
 ) -> User:
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -50,6 +58,8 @@ def get_current_user(
     user = crud_user.get_user(db, user_id=int(user_id))
     if user is None:
         raise credentials_exception
+    if user.role == RoleEnum.OWNER and not request.url.path.startswith(OWNER_ALLOWED_PREFIXES):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Chủ sở hữu hệ thống không truy cập dữ liệu học vụ")
     return user
 
 

@@ -19,16 +19,14 @@ from app.core.config import settings
 from app.services import notifications
 from app.services.audit_service import write_audit_log
 from app.services.realtime import realtime_service
+from app.services import timetable
 
 router = APIRouter()
 STAFF = [RoleEnum.LECTURER.value, RoleEnum.ADMIN.value]
 
 
 def _local_to_utc(day: date, hour: int, minute: int) -> datetime:
-    """Campus wall-clock time -> naive UTC as stored in the database."""
-    return datetime.combine(day, datetime.min.time()).replace(hour=hour, minute=minute) - timedelta(
-        minutes=settings.APP_UTC_OFFSET_MINUTES
-    )
+    return timetable.local_to_utc(day, hour, minute)
 
 
 def _session_name(session: AttendanceSession) -> str:
@@ -61,7 +59,6 @@ def generate_semester_sessions(
     current_user=Depends(dependencies.require_role([RoleEnum.LECTURER.value, RoleEnum.ADMIN.value])),
 ):
     section = dependencies.require_section_access(db, section_id, current_user)
-    now = datetime.utcnow()
 
     try:
         start_d = date.fromisoformat(data.start_date)
@@ -83,48 +80,12 @@ def generate_semester_sessions(
         raise HTTPException(status_code=422, detail="Chọn ít nhất một thứ trong tuần")
 
     # Replace only editable future timetable entries; attendance history stays intact.
-    replaced_count = db.query(AttendanceSession).filter(
-        AttendanceSession.section_id == section_id,
-        AttendanceSession.status == SessionStatusEnum.SCHEDULED,
-        AttendanceSession.scheduled_start_at >= now,
-    ).delete(synchronize_session=False)
-    db.flush()
-
-    curr_max = (
-        db.query(func.max(AttendanceSession.session_no))
-        .filter(AttendanceSession.section_id == section_id)
-        .scalar()
-        or 0
+    created = timetable.generate_sessions(
+        db, section,
+        days_of_week=data.days_of_week, start_time=data.start_time, end_time=data.end_time,
+        start_date=start_d, end_date=end_d, late_minutes=data.late_minutes,
+        total_sessions=data.total_sessions, title_prefix=data.title_prefix,
     )
-
-    curr_date = start_d
-    created = []
-
-    while curr_date <= end_d:
-        st = _local_to_utc(curr_date, start_h, start_m)
-        # Days already gone this semester are skipped: the schedule covers what is left.
-        if curr_date.weekday() in data.days_of_week and st >= now:
-            curr_max += 1
-            et = _local_to_utc(curr_date, end_h, end_m)
-            late = min(st + timedelta(minutes=data.late_minutes), et)
-
-            sess = AttendanceSession(
-                section_id=section_id,
-                created_by=section.lecturer_id,
-                session_no=curr_max,
-                title=f"{data.title_prefix} {curr_max}",
-                status=SessionStatusEnum.SCHEDULED,
-                scheduled_start_at=st,
-                scheduled_end_at=et,
-                late_after_at=late,
-            )
-            db.add(sess)
-            created.append(sess)
-
-            if data.total_sessions and len(created) >= data.total_sessions:
-                break
-
-        curr_date += timedelta(days=1)
 
     if not created:
         raise HTTPException(status_code=422, detail="Không còn ngày nào phù hợp với thứ đã chọn trong phần còn lại của học kỳ")
@@ -143,7 +104,7 @@ def generate_semester_sessions(
     write_audit_log(
         db, action="SEMESTER_SESSIONS_GENERATED", actor_user_id=current_user.id,
         entity_type="ATTENDANCE_SESSION", entity_id=section_id,
-        details={"section_id": section_id, "count": len(created), "replaced_future_scheduled_count": replaced_count}
+        details={"section_id": section_id, "count": len(created)}
     )
     db.commit()
     return created
@@ -305,9 +266,13 @@ def close_session(
         raise HTTPException(status_code=409, detail="Phiên này không còn mở")
     session.status = SessionStatusEnum.CLOSED
     session.closed_at = datetime.utcnow()
+    # Students who never checked in get an explicit ABSENT record, so reports count
+    # them and they have a record id to appeal against.
+    absent_count = crud_attendance.mark_missing_as_absent(db, session)
     write_audit_log(
         db, action="SESSION_CLOSED", actor_user_id=current_user.id,
         entity_type="ATTENDANCE_SESSION", entity_id=session.id,
+        details={"absent_marked": absent_count},
     )
     db.commit()
     db.refresh(session)

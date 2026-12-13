@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
     ENVIRONMENT: str = "development"
     DEBUG: bool = False
+    # When set, every /api/v1/face/* call must carry this value in X-Internal-API-Key.
+    INTERNAL_API_KEY: str | None = None
 
     @field_validator("DEBUG", mode="before")
     @classmethod

@@ -1,4 +1,5 @@
-export type Role = 'student' | 'teacher' | 'admin'
+/** 'owner' = the single system owner, above the admins; it gets its own console (pages/system). */
+export type Role = 'student' | 'teacher' | 'admin' | 'owner'
 
 export type View =
   | 'Tổng quan'
@@ -15,7 +16,12 @@ export type View =
   | 'Danh sách sinh viên lớp'
   | 'Học kỳ'
   | 'Lịch học'
+  | 'Ca học'
   | 'Project management'
+  | 'Duyệt điểm danh'
+  | 'Cảnh báo chuyên cần'
+  | 'Tài khoản'
+  | 'Thiết bị điểm danh'
 
 export interface User {
   id: number
@@ -62,6 +68,10 @@ export interface ClassItem {
   studentIds: string[] // list of student userIds
   courseId?: number
   courseCode?: string
+  semesterId?: number
+  /** Fixed weekly slot: 0 = Monday ... 6 = Sunday, slot 1..3 (null: not set yet). */
+  weekday?: number | null
+  slot?: number | null
 }
 
 export interface Subject {

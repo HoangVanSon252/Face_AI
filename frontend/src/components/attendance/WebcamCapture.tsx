@@ -32,6 +32,8 @@ const OVERLAY_COLORS: Record<FaceOverlayStatus['tone'], string> = {
   danger: '#f43f5e', // rose: spoof suspected / low light
 }
 const DETECTION_INTERVAL_MS = 120
+// Upload at least one frame this often even when the local detector sees no face.
+const GATE_FALLBACK_MS = 2500
 // Frames sent to the server are downscaled to this width and JPEG-compressed.
 const MAX_UPLOAD_WIDTH = 640
 const UPLOAD_JPEG_QUALITY = 0.8
@@ -227,15 +229,19 @@ export const WebcamCapture = forwardRef<WebcamCaptureHandle, WebcamCaptureProps>
       if (!autoCapture || !cameraActive || !onCaptureFrame) return
       let cancelled = false
       let inFlight = false
+      let lastSentAt = 0
       const captureForScan = async () => {
         if (cancelled || inFlight) return
-        // Gate: without exactly one usable face in view, do not upload anything.
-        // If the local detector failed to load, frames are sent as before.
+        // Gate: frames without a usable face are normally not uploaded. The
+        // local detector can miss real faces (dim light, low-end webcam), so a
+        // frame is still sent every GATE_FALLBACK_MS for the server to judge.
         if (gateWithFaceDetector && localDetectorRef.current) {
           const video = videoRef.current
           const detection = detectionRef.current
-          if (!video || !detection || !isFrameWorthSending(detection, video.videoWidth, video.videoHeight)) return
+          const worth = Boolean(video && detection && isFrameWorthSending(detection, video.videoWidth, video.videoHeight))
+          if (!worth && Date.now() - lastSentAt < GATE_FALLBACK_MS) return
         }
+        lastSentAt = Date.now()
         const frame = captureSnapshot(false)
         if (!frame) return
         inFlight = true

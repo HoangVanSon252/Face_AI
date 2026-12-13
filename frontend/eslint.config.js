@@ -33,4 +33,16 @@ export default defineConfig([
       ],
     },
   },
+  {
+    // Playwright tests run in Node, not React: fixtures must be written as
+    // `async ({}, use) => ...` and `use` is Playwright's fixture callback.
+    files: ['e2e/**/*.ts', 'playwright.config.ts'],
+    languageOptions: {
+      globals: globals.node,
+    },
+    rules: {
+      'react-hooks/rules-of-hooks': 'off',
+      'no-empty-pattern': 'off',
+    },
+  },
 ])

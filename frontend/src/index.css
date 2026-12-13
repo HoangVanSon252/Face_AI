@@ -115,7 +115,10 @@ html, body, #root {
   100% { box-shadow: 0 0 0 10px rgba(16, 185, 129, 0); }
 }
 
-.animate-page-in { animation: page-in 0.38s cubic-bezier(.2,.8,.2,1) both; }
+/* "backwards", not "both": a transform kept after the animation turns the page wrapper
+   into the containing block of position:fixed children, so modal overlays stopped at
+   the page edge instead of covering the whole screen. */
+.animate-page-in { animation: page-in 0.38s cubic-bezier(.2,.8,.2,1) backwards; }
 .animate-overlay-in { animation: overlay-in 0.18s ease-out both; }
 .animate-pop-in { animation: pop-in 0.35s cubic-bezier(.2,.8,.2,1) both; }
 .animate-drop-in { animation: drop-in 0.18s cubic-bezier(.2,.8,.2,1) both; transform-origin: top right; }

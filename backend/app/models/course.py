@@ -79,6 +79,9 @@ class ClassSection(Base):
     semester_id = Column(BigInteger, ForeignKey("semesters.id", ondelete="RESTRICT"), nullable=False)
     lecturer_id = Column(BigInteger, ForeignKey("lecturers.user_id", ondelete="RESTRICT"), nullable=False)
     room = Column(String(50), nullable=True)
+    # Fixed weekly slot (app.core.time_slots): 0 = Monday ... 6 = Sunday, slot 1..3.
+    weekday = Column(SmallInteger, nullable=True)
+    slot = Column(SmallInteger, nullable=True)
     status = Column(Enum(SectionStatusEnum), nullable=False, default=SectionStatusEnum.PLANNED)
     
     created_at = Column(DateTime, nullable=False, default=func.now())
@@ -87,6 +90,8 @@ class ClassSection(Base):
     # Một học kỳ không được có 2 lớp học phần trùng mã
     __table_args__ = (
         UniqueConstraint('semester_id', 'section_code', name='uk_sections_semester_code'),
+        CheckConstraint('weekday IS NULL OR weekday BETWEEN 0 AND 6', name='ck_sections_weekday'),
+        CheckConstraint('slot IS NULL OR slot BETWEEN 1 AND 3', name='ck_sections_slot'),
     )
 
     course = relationship("Course", back_populates="class_sections")

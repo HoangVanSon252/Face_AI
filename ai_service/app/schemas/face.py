@@ -9,6 +9,12 @@ class ImageRequest(BaseModel):
     image_base64: str = Field(min_length=100, max_length=MAX_IMAGE_BASE64_LENGTH)
 
 
+class AnalyzeRequest(ImageRequest):
+    # Roll-call kiosk: people queueing behind the student are ignored when the
+    # nearest face clearly dominates. Enrollment keeps requiring exactly one face.
+    select_largest: bool = False
+
+
 class FaceDetection(BaseModel):
     bbox: list[float] = Field(min_length=4, max_length=4)
     confidence: float = Field(ge=0, le=1)

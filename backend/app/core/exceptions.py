@@ -17,6 +17,7 @@ class APIException(Exception):
 def setup_exception_handler(app):
     @app.exception_handler(APIException)
     async def api_exception_handler(request: Request, exc: APIException):
+        request.state.log_message = f"{exc.code}: {exc.message}"
         return JSONResponse(
             status_code=exc.status_code,
             content={
@@ -31,6 +32,11 @@ def setup_exception_handler(app):
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(request: Request, exc: RequestValidationError):
+        errors = exc.errors()
+        first_error = errors[0] if errors else {}
+        location = ".".join(str(part) for part in first_error.get("loc", ()))
+        # Field location and rule only: never the submitted value (it may be a password).
+        request.state.log_message = f"Validation: {location} {first_error.get('msg', '')}".strip()
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content={
@@ -39,14 +45,15 @@ def setup_exception_handler(app):
                 "message": "Dữ liệu không hợp lệ",
                 "data": None,
                 "error": {
-                    "type": exc.errors()[0]["type"],
-                    "message": exc.errors()[0]["msg"]
+                    "type": first_error.get("type", "validation_error"),
+                    "message": first_error.get("msg", "Invalid request"),
                 },
             }
         )
 
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+        request.state.log_message = str(exc.detail)
         return JSONResponse(
             status_code=exc.status_code,
             content={

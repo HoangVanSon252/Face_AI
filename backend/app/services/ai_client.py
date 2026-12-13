@@ -21,6 +21,7 @@ def get_client() -> httpx.Client:
             base_url=settings.AI_SERVICE_URL.rstrip("/"),
             timeout=settings.AI_SERVICE_TIMEOUT_SECONDS,
             limits=httpx.Limits(max_connections=64, max_keepalive_connections=32),
+            headers={"X-Internal-API-Key": settings.AI_INTERNAL_API_KEY} if settings.AI_INTERNAL_API_KEY else None,
         )
     return _client
 
@@ -32,7 +33,7 @@ def close_client() -> None:
         _client = None
 
 
-def _post(path: str, image_base64: str, failure_detail: str, timeout: float | None = None) -> dict[str, Any]:
+def _post(path: str, image_base64: str, failure_detail: str, timeout: float | None = None, extra: dict[str, Any] | None = None) -> dict[str, Any]:
     if not _inflight.acquire(timeout=settings.AI_QUEUE_WAIT_SECONDS):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -41,7 +42,7 @@ def _post(path: str, image_base64: str, failure_detail: str, timeout: float | No
         )
     try:
         kwargs = {"timeout": timeout} if timeout is not None else {}
-        response = get_client().post(path, json={"image_base64": image_base64}, **kwargs)
+        response = get_client().post(path, json={"image_base64": image_base64, **(extra or {})}, **kwargs)
     except httpx.RequestError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="AI service is unavailable") from exc
     finally:
@@ -55,9 +56,11 @@ def _post(path: str, image_base64: str, failure_detail: str, timeout: float | No
     return response.json()
 
 
-def analyze_face(image_base64: str) -> dict[str, Any]:
-    """Embedding + liveness of the single face in one AI round-trip (one detection pass)."""
-    return _post("/api/v1/face/analyze", image_base64, "AI processing failed")
+def analyze_face(image_base64: str, select_largest: bool = False) -> dict[str, Any]:
+    """Embedding + liveness of the single face in one AI round-trip (one detection pass).
+    select_largest: use the clearly nearest face when others are in the background."""
+    extra = {"select_largest": True} if select_largest else None
+    return _post("/api/v1/face/analyze", image_base64, "AI processing failed", extra=extra)
 
 
 def extract_embedding(image_base64: str) -> dict[str, Any]:

@@ -8,3 +8,4 @@ from app.models.token import RefreshToken
 from app.models.project_task import ProjectTask
 from app.models.audit import AuditLog
 from app.models.notification import Notification
+from app.models.scanner import ScannerDevice

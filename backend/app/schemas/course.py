@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from typing import Optional, List
 from datetime import date, datetime
 from app.models.course import SemesterStatusEnum, SectionStatusEnum, EnrollmentStatusEnum
@@ -49,6 +49,9 @@ class ClassSectionCreate(BaseModel):
     semester_id: int
     lecturer_id: int
     room: Optional[str] = None
+    # Both set: the semester's sessions are generated from this weekly slot.
+    weekday: Optional[int] = Field(default=None, ge=0, le=6)
+    slot: Optional[int] = Field(default=None, ge=1, le=3)
 
 class ClassSectionResponse(BaseModel):
     id: int
@@ -57,6 +60,8 @@ class ClassSectionResponse(BaseModel):
     semester_id: int
     lecturer_id: int
     room: Optional[str] = None
+    weekday: Optional[int] = None
+    slot: Optional[int] = None
     status: SectionStatusEnum
     
     model_config = ConfigDict(from_attributes=True)

@@ -6,7 +6,6 @@ import {
   Lock,
   Unlock,
   Shield,
-  Edit2,
   CheckCircle2,
   AlertCircle,
   Pencil,
@@ -38,8 +37,6 @@ export function UserManagementView({ currentUser, onUserUpdated }: UserManagemen
 
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [confirmDeleteUser, setConfirmDeleteUser] = useState<User | null>(null)
-  const [editRoleUser, setEditRoleUser] = useState<User | null>(null)
-  const [newSelectedRole, setNewSelectedRole] = useState<Role>('student')
 
   // Edit user info state (ADM_01)
   const [editInfoUser, setEditInfoUser] = useState<User | null>(null)
@@ -97,17 +94,6 @@ export function UserManagementView({ currentUser, onUserUpdated }: UserManagemen
       `Đã ${newStatus ? 'mở khóa' : 'khóa'} tài khoản ${user.fullName} (${user.userId})!`,
       newStatus ? 'success' : 'error'
     )
-    loadUsers()
-  }
-
-  const handleUpdateRole = async () => {
-    if (!editRoleUser) return
-    const updated = await adminUserService.updateUser(editRoleUser, { role: newSelectedRole })
-    if (currentUser && (currentUser.id === updated.id || currentUser.userId === updated.userId)) {
-      onUserUpdated?.(updated)
-    }
-    showToast(`Đã đổi vai trò của ${editRoleUser.fullName} thành ${newSelectedRole}!`, 'success')
-    setEditRoleUser(null)
     loadUsers()
   }
 
@@ -193,11 +179,11 @@ export function UserManagementView({ currentUser, onUserUpdated }: UserManagemen
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <span className="text-[11px] font-bold uppercase tracking-wider text-teal-700 bg-teal-50 px-2.5 py-1 rounded-md border border-teal-100">
-            QUẢN TRỊ NGƯỜI DÙNG & PHÂN QUYỀN (RBAC)
+            DANH MỤC NỀN · NGƯỜI DÙNG & PHÂN QUYỀN
           </span>
           <h2 className="text-xl font-bold text-slate-800 mt-2">Quản lý người dùng toàn hệ thống</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Tạo tài khoản, cấu hình vai trò sinh viên / giảng viên / quản trị viên và khóa/mở khóa truy cập.
+            Tạo tài khoản sinh viên / giảng viên và khóa/mở khóa truy cập. Tài khoản Quản trị viên được quản lý trên máy chủ.
           </p>
         </div>
 
@@ -334,6 +320,14 @@ export function UserManagementView({ currentUser, onUserUpdated }: UserManagemen
                         </span>
                       </td>
                       <td className="py-3.5 px-4 text-right">
+                        {isAdmin && !isSelf ? (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-md border border-purple-200 bg-purple-50 px-2 py-1 text-[11px] font-semibold text-purple-700"
+                            title="Tài khoản Quản trị viên chỉ được tạo, khóa hoặc đặt lại mật khẩu bằng lệnh trên máy chủ."
+                          >
+                            <Shield size={12} /> Quản lý trên máy chủ
+                          </span>
+                        ) : (
                         <div className="flex items-center justify-end gap-1.5 flex-wrap">
                           <button
                             onClick={() => handleOpenEditInfo(u)}
@@ -344,22 +338,11 @@ export function UserManagementView({ currentUser, onUserUpdated }: UserManagemen
                           </button>
 
                           <button
-                            onClick={() => {
-                              setEditRoleUser(u)
-                              setNewSelectedRole(u.role)
-                            }}
-                            className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 transition"
-                            title="Thay đổi vai trò RBAC"
-                          >
-                            <Edit2 size={12} /> Đổi vai trò
-                          </button>
-
-                          <button
                             onClick={() => handleToggleStatus(u)}
-                            disabled={isSelf || isAdmin}
+                            disabled={isSelf}
                             className={cn(
                               'inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded-md transition',
-                              isSelf || isAdmin
+                              isSelf
                                 ? 'opacity-30 cursor-not-allowed bg-slate-100 text-slate-400 border border-slate-200'
                                 : u.isActive
                                 ? 'bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200'
@@ -368,8 +351,6 @@ export function UserManagementView({ currentUser, onUserUpdated }: UserManagemen
                             title={
                               isSelf
                                 ? 'Không thể khóa tài khoản của bạn'
-                                : isAdmin
-                                ? 'Không thể khóa tài khoản Quản trị viên'
                                 : u.isActive
                                 ? 'Khóa tài khoản'
                                 : 'Mở khóa'
@@ -386,7 +367,7 @@ export function UserManagementView({ currentUser, onUserUpdated }: UserManagemen
                             )}
                           </button>
 
-                          {!isSelf && !isAdmin && (
+                          {!isSelf && (
                             <button
                               onClick={() => handleDeleteUser(u)}
                               className="inline-flex items-center gap-1 p-1 text-xs font-semibold rounded-md bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
@@ -396,6 +377,7 @@ export function UserManagementView({ currentUser, onUserUpdated }: UserManagemen
                             </button>
                           )}
                         </div>
+                        )}
                       </td>
                     </tr>
                   )
@@ -491,8 +473,8 @@ export function UserManagementView({ currentUser, onUserUpdated }: UserManagemen
             >
               <option value="student">Sinh viên (Student)</option>
               <option value="teacher">Giảng viên (Teacher)</option>
-              <option value="admin">Quản trị viên (Admin)</option>
             </select>
+            <p className="mt-1 text-[10px] text-slate-400">Vai trò cố định theo hồ sơ, không đổi được sau khi tạo. Tài khoản Quản trị viên chỉ được tạo trên máy chủ.</p>
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">Khoa / Đơn vị</label>
@@ -581,48 +563,6 @@ export function UserManagementView({ currentUser, onUserUpdated }: UserManagemen
               </button>
             </div>
           </form>
-        )}
-      </Modal>
-
-      {/* Modal: Chỉnh sửa vai trò RBAC (ADM_02) */}
-      <Modal
-        isOpen={!!editRoleUser}
-        onClose={() => setEditRoleUser(null)}
-        title={editRoleUser ? `Phân quyền vai trò · ${editRoleUser.fullName}` : 'Phân quyền vai trò'}
-      >
-        {editRoleUser && (
-          <div className="space-y-4">
-            <p className="text-xs text-slate-500">
-              Chọn vai trò quyền hạn mới cho tài khoản <b className="text-slate-800">{editRoleUser.userId}</b>:
-            </p>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Vai trò (Role)</label>
-              <select
-                value={newSelectedRole}
-                onChange={(e) => setNewSelectedRole(e.target.value as Role)}
-                className="w-full px-3.5 py-2 text-xs rounded-lg border border-slate-200 bg-white focus:outline-hidden focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600"
-              >
-                <option value="student">Sinh viên (Student)</option>
-                <option value="teacher">Giảng viên (Teacher)</option>
-                <option value="admin">Quản trị viên (Admin)</option>
-              </select>
-            </div>
-            <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setEditRoleUser(null)}
-                className="px-4 py-2 text-xs font-semibold rounded-lg text-slate-600 hover:bg-slate-100 transition"
-              >
-                Hủy
-              </button>
-              <button
-                onClick={handleUpdateRole}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-teal-700 hover:bg-teal-800 text-white shadow-xs transition"
-              >
-                <Shield size={14} /> Xác nhận đổi quyền
-              </button>
-            </div>
-          </div>
         )}
       </Modal>
 

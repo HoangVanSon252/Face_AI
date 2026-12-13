@@ -183,6 +183,34 @@ def create_download_url(object_uri: str, expires_in_seconds: int = 300) -> str:
         ) from exc
 
 
+def read_object(object_uri: str) -> tuple[bytes, str]:
+    """Return (bytes, content type) of a stored evidence image.
+
+    The backend streams evidence itself, so browsers never need to reach the
+    internal object-storage hostname that presigned URLs point to.
+    """
+    prefix = f"s3://{settings.OBJECT_STORAGE_BUCKET}/"
+    if not object_uri.startswith(prefix):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid object storage URI",
+        )
+    try:
+        obj = _client().get_object(Bucket=settings.OBJECT_STORAGE_BUCKET, Key=object_uri[len(prefix):])
+    except ClientError as exc:
+        code = exc.response.get("Error", {}).get("Code", "")
+        if code in {"404", "NoSuchKey"}:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Evidence image not found") from exc
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Unable to read evidence image",
+        ) from exc
+    content_type = obj.get("ContentType") or "image/jpeg"
+    if content_type not in {"image/jpeg", "image/png"}:
+        content_type = "image/jpeg"
+    return obj["Body"].read(), content_type
+
+
 def delete_object(object_uri: str) -> None:
     """Delete one stored object (evidence retention, erasure requests)."""
     prefix = f"s3://{settings.OBJECT_STORAGE_BUCKET}/"

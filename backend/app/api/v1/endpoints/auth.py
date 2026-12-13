@@ -12,6 +12,7 @@ import secrets
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from jose import JWTError, jwt
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api import dependencies
@@ -97,6 +98,8 @@ def login_access_token(
         )
 
     token_store.clear_login_failures(form_data.username)
+    # Stored in UTC like every other timestamp; committed with the refresh token below.
+    user.last_login_at = datetime.utcnow()
 
     # Tạo Access Token
     access_token_expires = timedelta(
@@ -274,6 +277,40 @@ def logout(
                 commit=False,
             )
             db.commit()
+    clear_auth_cookies(response)
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
+
+
+@router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit("5/minute", key_func=user_key)
+def change_password(
+    request: Request,
+    response: Response,
+    data: PasswordChange,
+    db: Session = Depends(dependencies.get_db),
+    current_user=Depends(dependencies.get_current_active_user),
+    _csrf: None = Depends(verify_csrf_token),
+) -> None:
+    """Every role changes its own password. All sessions (this one included) are
+    signed out afterwards, so a stolen session cannot outlive the change."""
+    if not security.verify_password(data.current_password, current_user.password_hash):
+        raise HTTPException(status_code=400, detail="Mật khẩu hiện tại không đúng")
+    if data.new_password == data.current_password:
+        raise HTTPException(status_code=400, detail="Mật khẩu mới phải khác mật khẩu hiện tại")
+    username = (current_user.username or "").lower()
+    if len(username) >= 3 and username in data.new_password.lower():
+        raise HTTPException(status_code=400, detail="Mật khẩu không được chứa tên đăng nhập")
+    current_user.password_hash = security.get_password_hash(data.new_password)
+    write_audit_log(
+        db, action="PASSWORD_CHANGED", actor_user_id=current_user.id, entity_type="USER",
+        entity_id=current_user.id, request=request, commit=False,
+    )
+    crud_user.revoke_all_user_tokens(db, current_user.id, commit=False)
+    db.commit()
     clear_auth_cookies(response)
 
 

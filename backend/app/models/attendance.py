@@ -77,6 +77,8 @@ class AttendanceRecord(Base):
     review_status = Column(Enum(ReviewStatusEnum), nullable=False, default=ReviewStatusEnum.PENDING)
     reviewed_by = Column(BigInteger, ForeignKey("lecturers.user_id", ondelete="SET NULL"), nullable=True)
     reviewed_at = Column(DateTime, nullable=True)
+    # Kiosk that captured a face check-in (None: lecturer / manual).
+    scanner_device_id = Column(BigInteger, ForeignKey("scanner_devices.id", ondelete="SET NULL"), nullable=True)
     note = Column(String(500), nullable=True)
     
     created_at = Column(DateTime, nullable=False, default=func.now())

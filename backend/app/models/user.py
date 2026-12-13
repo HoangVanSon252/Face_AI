@@ -8,6 +8,8 @@ class RoleEnum(str, enum.Enum):
     STUDENT = "STUDENT"
     LECTURER = "LECTURER"
     ADMIN = "ADMIN"
+    # The single system owner: manages admin accounts only, never academic or biometric data.
+    OWNER = "OWNER"
 
 class UserStatusEnum(str, enum.Enum):
     ACTIVE = "ACTIVE"

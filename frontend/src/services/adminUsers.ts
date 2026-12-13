@@ -1,7 +1,7 @@
 import type { Role, User } from '../types'
 import { httpClient } from './httpClient'
 
-type BackendRole = 'STUDENT' | 'LECTURER' | 'ADMIN'
+type BackendRole = 'STUDENT' | 'LECTURER' | 'ADMIN' | 'OWNER'
 
 interface BackendUser {
   id: number
@@ -16,7 +16,7 @@ interface BackendUser {
 }
 
 const toFrontendUser = (user: BackendUser): User => {
-  const role: Role = user.role === 'LECTURER' ? 'teacher' : user.role === 'ADMIN' ? 'admin' : 'student'
+  const role: Role = user.role === 'LECTURER' ? 'teacher' : user.role === 'ADMIN' ? 'admin' : user.role === 'OWNER' ? 'owner' : 'student'
   const userId = user.student_profile?.student_code || user.lecturer_profile?.lecturer_code || `AD${String(user.id).padStart(4, '0')}`
   const avatar = user.full_name.split(' ').filter(Boolean).slice(-2).map((part) => part[0]).join('').toUpperCase()
   return {

@@ -114,6 +114,9 @@ class AttendanceSessionResponse(BaseModel):
 class ManualCheckInCreate(BaseModel):
     student_id: int
     check_in_at: datetime | None = None
+    # None = decided by the server clock (present / late). After the session is
+    # closed the lecturer must state the status explicitly.
+    status: AttendanceStatusEnum | None = None
     note: str | None = Field(default=None, max_length=500)
 
 

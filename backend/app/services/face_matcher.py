@@ -88,17 +88,31 @@ def section_matrix(db: Session, section_id: int, dimension: int) -> SectionMatri
     return loaded
 
 
-def best_match(db: Session, section_id: int, embedding: list[float]) -> tuple[float, int] | None:
-    """Return (cosine similarity, student_id) of the closest enrolled student, or None."""
+def rank(matrix: np.ndarray, student_ids: np.ndarray, query: np.ndarray) -> tuple[float, int, float | None] | None:
+    """(best score, its student_id, best score of any *other* student or None)."""
+    if matrix.shape[0] == 0:
+        return None
+    scores = matrix @ _normalise(query)
+    index = int(np.argmax(scores))
+    best_student = int(student_ids[index])
+    others = scores[student_ids != best_student]
+    runner_up = float(others.max()) if others.size else None
+    return float(scores[index]), best_student, runner_up
+
+
+def top_matches(db: Session, section_id: int, embedding: list[float]) -> tuple[float, int, float | None] | None:
+    """Closest enrolled student of the section and the runner-up score of another student."""
     query = np.asarray(embedding, dtype=np.float32)
     if query.ndim != 1 or query.size == 0:
         return None
     candidates = section_matrix(db, section_id, query.size)
-    if candidates.matrix.shape[0] == 0:
-        return None
-    scores = candidates.matrix @ _normalise(query)
-    index = int(np.argmax(scores))
-    return float(scores[index]), int(candidates.student_ids[index])
+    return rank(candidates.matrix, candidates.student_ids, query)
+
+
+def best_match(db: Session, section_id: int, embedding: list[float]) -> tuple[float, int] | None:
+    """Return (cosine similarity, student_id) of the closest enrolled student, or None."""
+    ranked = top_matches(db, section_id, embedding)
+    return None if ranked is None else (ranked[0], ranked[1])
 
 
 def clear_cache() -> None:

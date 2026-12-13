@@ -72,20 +72,33 @@ export function detectFacesInVideo(detector: MediaPipeFaceDetector, video: HTMLV
 }
 
 /**
- * Gate for automatic capture: exactly one confident face, large enough to be
+ * Gate for automatic capture: one confident (or clearly nearest) face, large enough to be
  * recognised and roughly centred. Frames failing it are never uploaded.
  */
 export function isFrameWorthSending(detection: FrameDetection, width: number, height: number): boolean {
-  if (detection.face_count !== 1) return false
-  const face = detection.faces[0]
+  const face = dominantFace(detection)
+  if (!face) return false
   const [left, top, right, bottom] = face.bbox
   const faceWidth = right - left
   const centerX = (left + right) / 2
   const centerY = (top + bottom) / 2
   return (
-    face.confidence >= 0.7 &&
-    faceWidth >= width * 0.15 &&
-    Math.abs(centerX - width / 2) <= width * 0.3 &&
-    Math.abs(centerY - height / 2) <= height * 0.35
+    face.confidence >= 0.6 &&
+    faceWidth >= width * 0.12 &&
+    Math.abs(centerX - width / 2) <= width * 0.32 &&
+    Math.abs(centerY - height / 2) <= height * 0.38
   )
+}
+
+const area = (face: DetectedFace) => Math.max(0, face.bbox[2] - face.bbox[0]) * Math.max(0, face.bbox[3] - face.bbox[1])
+
+/**
+ * The face to recognise: the only one, or the nearest one when it is clearly
+ * larger than anybody queueing behind (same 1.8× area rule as the AI service).
+ */
+export function dominantFace(detection: FrameDetection): DetectedFace | null {
+  const faces = [...detection.faces].sort((a, b) => area(b) - area(a))
+  if (faces.length === 0) return null
+  if (faces.length > 1 && area(faces[0]) < 1.8 * area(faces[1])) return null
+  return faces[0]
 }

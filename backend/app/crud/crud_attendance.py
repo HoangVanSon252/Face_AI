@@ -1,8 +1,9 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.models.attendance import (
     AppealStatusEnum,
     AttendanceAppeal,
@@ -116,11 +117,43 @@ def attendance_status_for_check_in(
     check_in_at: datetime,
 ) -> AttendanceStatusEnum:
     """Derive attendance from server time, never from a browser-provided status."""
-    if check_in_at < session.scheduled_start_at:
+    # Lecturers usually open the session a few minutes before class starts;
+    # check-ins inside that window count as PRESENT.
+    opens_at = session.scheduled_start_at - timedelta(minutes=settings.ATTENDANCE_EARLY_CHECKIN_MINUTES)
+    if check_in_at < opens_at:
         raise ValueError("Attendance has not started yet")
     if check_in_at > session.scheduled_end_at:
         raise ValueError("Attendance session has ended")
     return AttendanceStatusEnum.LATE if check_in_at > session.late_after_at else AttendanceStatusEnum.PRESENT
+
+
+def mark_missing_as_absent(db: Session, session: AttendanceSession) -> int:
+    """Create ABSENT records for enrolled students without a record in this session.
+
+    Runs inside the caller's transaction (no commit). Returns the number of records added.
+    """
+    recorded = select(AttendanceRecord.student_id).where(AttendanceRecord.session_id == session.id)
+    missing = (
+        db.query(Enrollment.student_id)
+        .filter(
+            Enrollment.section_id == session.section_id,
+            Enrollment.status == EnrollmentStatusEnum.ENROLLED,
+            Enrollment.student_id.notin_(recorded),
+        )
+        .all()
+    )
+    for (student_id,) in missing:
+        db.add(
+            AttendanceRecord(
+                session_id=session.id,
+                student_id=student_id,
+                status=AttendanceStatusEnum.ABSENT,
+                verification_method=VerificationMethodEnum.MANUAL,
+                review_status=ReviewStatusEnum.AUTO_APPROVED,
+                note="Tự động ghi vắng khi đóng phiên",
+            )
+        )
+    return len(missing)
 
 
 def get_record(db: Session, record_id: int) -> AttendanceRecord | None:
@@ -131,10 +164,12 @@ def create_manual_check_in(
     db: Session,
     session: AttendanceSession,
     student_id: int,
-    check_in_at: datetime,
+    check_in_at: datetime | None,
     note: str | None,
+    status: AttendanceStatusEnum | None = None,
 ) -> AttendanceRecord:
-    status = attendance_status_for_check_in(session, check_in_at)
+    if status is None:
+        status = attendance_status_for_check_in(session, check_in_at)
     record = AttendanceRecord(
         session_id=session.id,
         student_id=student_id,

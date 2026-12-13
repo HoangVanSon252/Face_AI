@@ -118,6 +118,12 @@ test.describe('EduFace AI - Browser End-to-End Test Suite', () => {
         .first()
     ).toBeVisible({ timeout: 5000 });
 
+    // Roles are fixed: no role switching, and admin accounts cannot be created from the web.
+    await expect(page.getByRole('button', { name: 'Đổi vai trò' })).toHaveCount(0);
+    await page.getByRole('button', { name: /Thêm người dùng|Tạo tài khoản/ }).first().click();
+    await expect(page.locator('option[value="admin"]')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+
     // 5. Navigate to Audit Log
     await page.locator('button:has-text("Nhật ký kiểm toán")').first().click();
     await expect(
@@ -144,7 +150,8 @@ test.describe('EduFace AI - Browser End-to-End Test Suite', () => {
 
     // 2. Navigate to Class Management via Sidebar Nav
     await page.locator('nav[aria-label="Điều hướng chính"] button:has-text("Ca học của tôi")').click();
-    await expect(page.locator('text=QUẢN LÝ MÔN HỌC').first()).toBeVisible({ timeout: 10000 });
+    await expect(page).toHaveURL(/\/sections$/);
+    await expect(page.getByRole('heading', { name: 'Ca học của tôi' })).toBeVisible({ timeout: 10000 });
     // Lecturers do not create subjects or ca học; the admin assigns them.
     await expect(page.getByRole('button', { name: 'Tạo môn học' })).toHaveCount(0);
 
@@ -153,8 +160,10 @@ test.describe('EduFace AI - Browser End-to-End Test Suite', () => {
     if (await sectionCard.isVisible()) {
       await sectionCard.click();
       await expect(page.locator('text=Lớp trong ca học').first()).toBeVisible({ timeout: 5000 });
-      await page.locator('button:has-text("Lập lịch cả kỳ")').first().click();
-      await expect(page.locator('text=Học vào các thứ').first()).toBeVisible({ timeout: 5000 });
+      // Sessions are generated from the ca's time slot and live in a secondary tab.
+      await page.getByRole('tab', { name: /Lịch buổi/ }).click();
+      await page.getByRole('button', { name: 'Thêm buổi' }).click();
+      await expect(page.locator('input[placeholder="Để trống: Buổi N"]')).toBeVisible({ timeout: 5000 });
     }
     // 6. Close Modal
     const closeBtn = page.locator('button:has-text("Đóng form")').or(page.locator('button:has-text("Hủy")')).first();

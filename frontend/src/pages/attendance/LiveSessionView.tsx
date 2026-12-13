@@ -7,15 +7,18 @@ import {
   ShieldAlert,
   AlertCircle,
   CheckCircle2,
+  Image as ImageIcon,
+  Smartphone,
+  Wifi,
+  WifiOff,
+  BatteryMedium,
 } from 'lucide-react'
 import type { AttendanceSession, AttendanceLog } from '../../types'
-import { attendanceService, sessionService, classService, userService, faceService } from '../../services/api'
+import { attendanceService, sessionService, classService, userService, scannerService, type ScannerDevice } from '../../services/api'
 import { AttendanceWebSocketClient, type WsConnectionState } from '../../websocket/attendanceWs'
-import { WebcamCapture, type FaceOverlayStatus } from '../../components/attendance/WebcamCapture'
 import { ConfirmModal } from '../../components/common/ConfirmModal'
 import { useToast } from '../../components/common/Toast'
 import { cn } from '../../lib/utils'
-import { ApiError } from '../../services/httpClient'
 
 interface LiveSessionViewProps {
   session?: AttendanceSession
@@ -24,6 +27,7 @@ interface LiveSessionViewProps {
 }
 
 interface RosterStudent {
+  id?: number
   name: string
   code: string
   present: boolean
@@ -31,6 +35,7 @@ interface RosterStudent {
   lateMinutes?: number
   time: string
   confidence: number
+  manual?: boolean
 }
 
 export function LiveSessionView({ session, onCloseSession, canOperate }: LiveSessionViewProps) {
@@ -46,28 +51,13 @@ export function LiveSessionView({ session, onCloseSession, canOperate }: LiveSes
   const [wsStatus, setWsStatus] = useState<WsConnectionState>('connecting')
   const [wsAttempt, setWsAttempt] = useState(0)
   const wsClientRef = useRef<AttendanceWebSocketClient | null>(null)
-  // Colour + label of the live face box; resets to neutral after a verdict.
-  const [faceOverlay, setFaceOverlay] = useState<FaceOverlayStatus | null>(null)
-  const overlayResetRef = useRef<number | undefined>(undefined)
-  const verdictUntilRef = useRef(0)
-  const showVerdict = (status: FaceOverlayStatus) => {
-    // Keep a verdict on screen for 2.5s even while the next frames are analysed.
-    verdictUntilRef.current = Date.now() + 2500
-    setFaceOverlay(status)
-    window.clearTimeout(overlayResetRef.current)
-    overlayResetRef.current = window.setTimeout(() => setFaceOverlay(null), 2500)
-  }
-  useEffect(() => () => window.clearTimeout(overlayResetRef.current), [])
   const [currentTime, setCurrentTime] = useState(new Date().toLocaleTimeString('vi-VN'))
 
   const [feedLogs, setFeedLogs] = useState<AttendanceLog[]>([])
   const [reviewQueue, setReviewQueue] = useState<AttendanceLog[]>([])
+  const [evidence, setEvidence] = useState<{ name: string; url: string } | null>(null)
   const [roster, setRoster] = useState<RosterStudent[]>([])
-  const [scanStatus, setScanStatus] = useState('Waiting for a face in the scan frame.')
-  const recognitionInFlightRef = useRef(false)
-  const lastMatchedAtRef = useRef(0)
-  const lastUnenrolledToastRef = useRef(0)
-  const lastAlreadyCheckedToastRef = useRef(0)
+  const [markingId, setMarkingId] = useState<number | null>(null)
 
   // Clock
   useEffect(() => {
@@ -102,6 +92,7 @@ export function LiveSessionView({ session, onCloseSession, canOperate }: LiveSes
         const isPresent = Boolean(log && (log.status === 'present' || log.status === 'late'))
         const isLate = Boolean(log && log.status === 'late')
         return {
+          id: u?.id,
           name: u ? u.fullName : sid,
           code: sid,
           present: isPresent,
@@ -171,6 +162,47 @@ export function LiveSessionView({ session, onCloseSession, canOperate }: LiveSes
     }
   }, [canOperate, numericSessionId, showToast])
 
+  // Evidence photo for a review-queue item (fetched through the backend, audited)
+  const handleViewEvidence = async (item: AttendanceLog) => {
+    try {
+      const url = await attendanceService.getEvidenceObjectUrl(item.id)
+      setEvidence((prev) => {
+        if (prev) URL.revokeObjectURL(prev.url)
+        return { name: item.studentName, url }
+      })
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không tải được ảnh bằng chứng.', 'error')
+    }
+  }
+
+  const closeEvidence = () => {
+    setEvidence((prev) => {
+      if (prev) URL.revokeObjectURL(prev.url)
+      return null
+    })
+  }
+
+  // Manual mark when the camera cannot recognise a student (server clock decides on-time / late).
+  const markManually = async (student: RosterStudent, status?: 'EXCUSED') => {
+    if (!numericSessionId || !student.id) return
+    setMarkingId(student.id)
+    try {
+      await attendanceService.markManual(numericSessionId, student.id, status, status ? 'Vắng có phép (giảng viên ghi nhận)' : 'Điểm danh thủ công')
+      const logs = await attendanceService.getLogs(String(numericSessionId))
+      setFeedLogs(logs)
+      setRoster((previous) => previous.map((item) => {
+        const log = logs.find((l) => l.studentId === item.code)
+        if (!log) return item
+        return { ...item, present: log.status === 'present' || log.status === 'late', isLate: log.status === 'late', lateMinutes: log.lateMinutes, time: log.checkInTime, confidence: log.confidenceScore, manual: true }
+      }))
+      showToast(status ? `Đã ghi nhận ${student.name} vắng có phép.` : `Đã điểm danh thủ công cho ${student.name}.`, 'success')
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Không thể điểm danh thủ công', 'error')
+    } finally {
+      setMarkingId(null)
+    }
+  }
+
   // Approve in review queue
   const handleApprove = async (id: number) => {
     await attendanceService.approveLog(id)
@@ -204,86 +236,6 @@ export function LiveSessionView({ session, onCloseSession, canOperate }: LiveSes
     onCloseSession()
   }
 
-  // Sends only a real JPEG frame captured by MediaDevices to the recognition API.
-  const handleRecognition = async (imageBase64: string) => {
-    if (!canOperate || !numericSessionId || numericSessionId <= 0 || recognitionInFlightRef.current) return
-    if (Date.now() - lastMatchedAtRef.current < 3500) return
-    recognitionInFlightRef.current = true
-    if (Date.now() >= verdictUntilRef.current) {
-      setFaceOverlay({ tone: 'scanning', label: 'Đang phân tích sinh trắc học...' })
-    }
-    try {
-      const result = await faceService.recognize(numericSessionId, imageBase64)
-      if (!result.matched) {
-        setScanStatus(result.reason || 'No enrolled face profile matched this frame.')
-        showVerdict(
-          result.reason === 'Liveness verification rejected this frame'
-            ? { tone: 'danger', label: 'Phát hiện giả mạo / ánh sáng yếu' }
-            : { tone: 'warning', label: 'Chưa khớp — vui lòng nhìn thẳng vào camera' }
-        )
-      }
-      if (result.matched) {
-        setScanStatus('Face recognized and attendance saved.')
-        lastMatchedAtRef.current = Date.now()
-        const logs = await attendanceService.getLogs(String(numericSessionId))
-        const matchedLog = logs.find((log) => log.id === result.attendance_record_id)
-        const matchedName = roster.find((student) => student.code === matchedLog?.studentId)?.name
-        const confidence = Math.round((result.confidence_score ?? 0) * 100)
-        showVerdict({
-          tone: 'success',
-          label: `${matchedLog?.studentId ?? ''}${matchedName ? ` - ${matchedName}` : ''} (${confidence}%)`.trim(),
-        })
-        if (navigator.vibrate) navigator.vibrate(80)
-        setFeedLogs(logs)
-        setReviewQueue(logs.filter((log) => log.reviewStatus === 'pending'))
-        setRoster((previous) => previous.map((student) => {
-          const log = logs.find((item) => item.studentId === student.code)
-          if (!log) return student
-          const isPresent = log.status === 'present' || log.status === 'late'
-          const isLate = log.status === 'late'
-          return {
-            ...student,
-            present: isPresent,
-            isLate,
-            lateMinutes: log.lateMinutes,
-            time: log.checkInTime,
-            confidence: log.confidenceScore,
-          }
-        }))
-        showToast('Đã nhận diện và ghi nhận điểm danh.', 'success')
-      } else if (result.reason === 'Matched student is not enrolled') {
-        if (Date.now() - lastUnenrolledToastRef.current > 4000) {
-          lastUnenrolledToastRef.current = Date.now()
-          showToast('Nhận diện khuôn mặt thành công nhưng sinh viên chưa có tên trong danh sách lớp này.', 'error')
-        }
-      } else if (result.reason === 'Student has already checked in') {
-        if (Date.now() - lastAlreadyCheckedToastRef.current > 4000) {
-          lastAlreadyCheckedToastRef.current = Date.now()
-          showToast('Sinh viên này đã điểm danh trong phiên.', 'info')
-        }
-      }
-    } catch (error) {
-      if (error instanceof ApiError && (error.status === 409 || error.status === 422)) {
-        if (error.status === 409 && error.message === 'Student has already checked in') {
-          showVerdict({ tone: 'success', label: 'Đã điểm danh trước đó' })
-        } else if (Date.now() >= verdictUntilRef.current) {
-          setFaceOverlay(null)
-        }
-        return
-      }
-      if (Date.now() >= verdictUntilRef.current) setFaceOverlay(null)
-      // Server shedding load (AI busy) or per-session rate limit: skip this frame
-      // quietly, the next one is sent automatically.
-      if (error instanceof ApiError && (error.status === 503 || error.status === 429)) {
-        setScanStatus('Hệ thống đang bận — sẽ thử lại ở khung hình kế tiếp...')
-        return
-      }
-      showToast(error instanceof Error ? error.message : 'Không thể nhận diện khuôn mặt.', 'error')
-    } finally {
-      recognitionInFlightRef.current = false
-    }
-  }
-
   const onTimeCount = roster.filter((r) => r.present && !r.isLate).length
   const lateCount = roster.filter((r) => r.present && r.isLate).length
   const presentCount = onTimeCount + lateCount
@@ -315,7 +267,7 @@ export function LiveSessionView({ session, onCloseSession, canOperate }: LiveSes
   if (!session || !numericSessionId) {
     return (
       <div className="rounded-xl border border-amber-200 bg-amber-50 p-6 text-sm text-amber-800">
-        Không có phiên điểm danh đang mở. Hãy mở một phiên từ lớp học trước khi bật camera.
+        Không có phiên điểm danh đang mở. Hãy mở một phiên từ ca học trước.
       </div>
     )
   }
@@ -379,32 +331,20 @@ export function LiveSessionView({ session, onCloseSession, canOperate }: LiveSes
 
       {/* Main Row: Camera Feed & Live Attendance Status */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Webcam Panel (7 cols) */}
-        <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200/80 shadow-xs p-5 flex flex-col">
-          <div className="relative rounded-xl overflow-hidden">
-            <WebcamCapture
-              isScanning={true}
-              onCaptureFrame={handleRecognition}
-              autoCapture={true}
-              captureIntervalMs={1600}
-              // Only frames with one usable face reach the server (no empty-room uploads).
-              gateWithFaceDetector={true}
-              showFaceBoxes={true}
-              faceOverlay={faceOverlay}
-              showScanLine={true}
-              showOverlays={true}
-              showControls={false}
-              label="Camera AI đang quét..."
-              sublabel="Đặt khuôn mặt vào giữa khung quét để điểm danh"
-              overlayText="Camera HD · Khung quét khuôn mặt"
-            />
+        {/* Room scanner status (7 cols): the lecturer's account never scans faces itself */}
+        <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200/80 shadow-xs p-5 flex flex-col gap-4">
+          <ScannerStatusPanel sessionId={numericSessionId} room={activeRoom} />
+
+          <div className="rounded-lg border border-slate-100 bg-slate-50 p-4 text-xs text-slate-600">
+            <p className="font-bold text-slate-700">Sinh viên điểm danh như thế nào?</p>
+            <ol className="mt-1.5 list-decimal space-y-1 pl-4">
+              <li>Máy quét gắn ở phòng <b>{activeRoom || '—'}</b> tự chuyển sang chế độ quét khi phiên này mở.</li>
+              <li>Sinh viên lần lượt nhìn vào máy; kết quả hiện ngay trên máy và trong bảng bên phải.</li>
+              <li>Lượt nhận diện chưa chắc chắn vào <b>hàng chờ duyệt</b> bên dưới; sinh viên quên hoặc máy hỏng: bấm <b>Có mặt</b> / <b>Có phép</b> trong danh sách.</li>
+            </ol>
           </div>
 
-          <p className="mt-3 px-1 text-xs text-slate-500" aria-live="polite">{scanStatus}</p>
-          <div className="mt-2 flex items-center justify-between text-xs text-slate-500 px-1">
-            <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-500" /> Webcam kết nối ổn định
-            </span>
+          <div className="mt-auto flex items-center justify-end text-xs text-slate-500 px-1">
             {wsStatus === 'offline' ? (
               <button
                 type="button"
@@ -424,7 +364,6 @@ export function LiveSessionView({ session, onCloseSession, canOperate }: LiveSes
               </span>
             )}
           </div>
-
         </div>
 
         {/* Live Attendance Stats & Roster (5 cols) */}
@@ -488,13 +427,37 @@ export function LiveSessionView({ session, onCloseSession, canOperate }: LiveSes
                       </div>
                       <div className="text-[11px] text-slate-400">
                         {stu.present
-                          ? stu.isLate
-                            ? `Đi trễ ${stu.lateMinutes ? `(+${stu.lateMinutes}p)` : ''} · ${stu.confidence}% lúc ${stu.time}`
-                            : `Đúng giờ · ${stu.confidence}% lúc ${stu.time}`
+                          ? stu.manual || !stu.confidence
+                            ? `${stu.isLate ? 'Đi trễ' : 'Có mặt'} · thủ công${stu.time && stu.time !== 'Chưa ghi nhận' ? ` lúc ${stu.time}` : ''}`
+                            : stu.isLate
+                              ? `Đi trễ ${stu.lateMinutes ? `(+${stu.lateMinutes}p)` : ''} · ${Math.round(stu.confidence)}% lúc ${stu.time}`
+                              : `Đúng giờ · ${Math.round(stu.confidence)}% lúc ${stu.time}`
                           : 'Chưa ghi nhận'}
                       </div>
                     </div>
                   </div>
+                  {!stu.present && stu.id ? (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={markingId === stu.id}
+                        onClick={() => void markManually(stu)}
+                        className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+                        title="Camera không nhận được: điểm danh thủ công (giờ server quyết định đúng giờ/trễ)"
+                      >
+                        Có mặt
+                      </button>
+                      <button
+                        type="button"
+                        disabled={markingId === stu.id}
+                        onClick={() => void markManually(stu, 'EXCUSED')}
+                        className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                        title="Sinh viên vắng có phép"
+                      >
+                        Có phép
+                      </button>
+                    </div>
+                  ) : (
                   <span
                     className={cn(
                       'px-2 py-0.5 rounded text-[10px] font-bold shrink-0',
@@ -507,6 +470,7 @@ export function LiveSessionView({ session, onCloseSession, canOperate }: LiveSes
                   >
                     {stu.present ? (stu.isLate ? 'ĐI TRỄ' : 'ĐÚNG GIỜ') : 'VẮNG'}
                   </span>
+                  )}
                 </div>
               ))}
             </div>
@@ -521,7 +485,7 @@ export function LiveSessionView({ session, onCloseSession, canOperate }: LiveSes
           <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-3">
             <div>
               <h3 className="text-base font-bold text-slate-800">Feed nhận diện Realtime</h3>
-              <p className="text-xs text-slate-500">Sự kiện từ WebSocket AI Pipeline</p>
+              <p className="text-xs text-slate-500">Kết quả từ máy quét, cập nhật thời gian thực</p>
             </div>
             <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold bg-teal-50 text-teal-700 border border-teal-200">
               <span className="w-1.5 h-1.5 rounded-full bg-teal-600 animate-ping" />
@@ -532,7 +496,7 @@ export function LiveSessionView({ session, onCloseSession, canOperate }: LiveSes
           <div className="max-h-64 overflow-y-auto space-y-2">
             {feedLogs.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-400">
-                Đang chờ khuôn mặt đầu tiên xuất hiện trước camera...
+                Đang chờ sinh viên đầu tiên quét trên máy quét phòng học...
               </div>
             ) : (
               feedLogs.map((log) => {
@@ -586,7 +550,7 @@ export function LiveSessionView({ session, onCloseSession, canOperate }: LiveSes
               </div>
               <div>
                 <h3 className="text-base font-bold text-slate-800">Hàng chờ kiểm duyệt AI</h3>
-                <p className="text-xs text-slate-500">Độ tin cậy 60% – 84% (Quy tắc FR-08)</p>
+                <p className="text-xs text-slate-500">Độ tin cậy 55% – 79% (Quy tắc FR-08)</p>
               </div>
             </div>
             <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800">
@@ -613,6 +577,13 @@ export function LiveSessionView({ session, onCloseSession, canOperate }: LiveSes
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
+                      onClick={() => handleViewEvidence(item)}
+                      className="px-2.5 py-1 text-xs font-semibold rounded border border-amber-300 bg-white hover:bg-amber-50 text-amber-800 transition flex items-center gap-1"
+                      title="Xem ảnh bằng chứng"
+                    >
+                      <ImageIcon size={12} /> Ảnh
+                    </button>
+                    <button
                       onClick={() => handleApprove(item.id)}
                       className="px-2.5 py-1 text-xs font-semibold rounded bg-emerald-600 hover:bg-emerald-700 text-white transition flex items-center gap-1"
                     >
@@ -632,6 +603,26 @@ export function LiveSessionView({ session, onCloseSession, canOperate }: LiveSes
         </div>
       </div>
 
+      {evidence && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
+          onClick={closeEvidence}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Ảnh bằng chứng điểm danh"
+        >
+          <div className="bg-white rounded-xl shadow-lg p-4 max-w-lg w-full" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-bold text-slate-800">Ảnh bằng chứng · {evidence.name}</h3>
+              <button onClick={closeEvidence} className="text-slate-500 hover:text-slate-800" aria-label="Đóng">
+                <X size={16} />
+              </button>
+            </div>
+            <img src={evidence.url} alt={`Ảnh điểm danh của ${evidence.name}`} className="w-full rounded-lg" />
+          </div>
+        </div>
+      )}
+
       <ConfirmModal
         isOpen={showCloseModal}
         title="Xác nhận kết thúc phiên điểm danh"
@@ -642,6 +633,72 @@ export function LiveSessionView({ session, onCloseSession, canOperate }: LiveSes
         onConfirm={executeCloseSession}
         onCancel={() => setShowCloseModal(false)}
       />
+    </div>
+  )
+}
+
+/** Online/battery state of the room's scanner(s), refreshed from their heartbeat. */
+function ScannerStatusPanel({ sessionId, room }: { sessionId: number; room: string }) {
+  const [data, setData] = useState<{ room: string | null; devices: ScannerDevice[] } | null>(null)
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    const load = async () => {
+      try {
+        const next = await scannerService.forSession(sessionId)
+        if (!cancelled) { setData(next); setFailed(false) }
+      } catch {
+        if (!cancelled) setFailed(true)
+      }
+    }
+    void load()
+    const t = window.setInterval(() => { void load() }, 5000)
+    return () => { cancelled = true; window.clearInterval(t) }
+  }, [sessionId])
+
+  const devices = data?.devices ?? []
+  const anyOnline = devices.some((d) => d.online)
+  return (
+    <div data-testid="scanner-status" className={cn(
+      'rounded-xl border p-4',
+      anyOnline ? 'border-emerald-200 bg-emerald-50/60' : 'border-amber-200 bg-amber-50/60',
+    )}>
+      <div className="flex items-center gap-3">
+        <div className={cn('flex h-11 w-11 shrink-0 items-center justify-center rounded-xl', anyOnline ? 'bg-emerald-600 text-white' : 'bg-amber-500 text-white')}>
+          <Smartphone size={22} />
+        </div>
+        <div className="min-w-0">
+          <h3 className="text-sm font-bold text-slate-800">Máy quét phòng {data?.room || room || '—'}</h3>
+          <p className="text-xs text-slate-600">
+            {data === null && !failed && 'Đang kiểm tra máy quét…'}
+            {failed && 'Không kiểm tra được trạng thái máy quét.'}
+            {data && devices.length === 0 && 'Phòng này chưa có máy quét. Liên hệ quản trị viên, hoặc điểm danh thủ công trong danh sách.'}
+            {data && devices.length > 0 && (anyOnline
+              ? 'Đang quét: sinh viên nhìn vào máy ở cửa lớp để điểm danh.'
+              : 'Máy quét đang ngoại tuyến: kiểm tra điện thoại (mạng, nguồn) hoặc điểm danh thủ công.')}
+          </p>
+        </div>
+      </div>
+      {devices.length > 0 && (
+        <ul className="mt-3 space-y-1.5">
+          {devices.map((d) => (
+            <li key={d.id} className="flex items-center justify-between rounded-lg bg-white/80 px-3 py-2 text-xs">
+              <span className="font-semibold text-slate-700">{d.name}</span>
+              <span className="flex items-center gap-3">
+                {d.battery_percent != null && (
+                  <span className={cn('flex items-center gap-1', d.battery_percent <= 20 ? 'font-bold text-rose-600' : 'text-slate-500')}>
+                    <BatteryMedium size={13} /> {d.battery_percent}%
+                  </span>
+                )}
+                {d.online
+                  ? <span className="flex items-center gap-1 font-bold text-emerald-700"><Wifi size={13} /> Trực tuyến</span>
+                  : <span className="flex items-center gap-1 font-bold text-slate-500"><WifiOff size={13} /> Ngoại tuyến</span>}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }
