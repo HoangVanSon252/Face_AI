@@ -16,13 +16,28 @@ test.describe('Room scanner (kiosk)', () => {
     const name = `E2E máy quét ${stamp}`
     const room = `E2E-${stamp}`
 
+    // The room picker lists only rooms of ca học: give one ca học a room of its own
+    // (no weekly slot, so no session ever opens there and the phone stays idle).
+    const admin = await Api.login('admin', 'Admin@123456')
+    const [courses, semesters, lecturers] = await Promise.all([
+      admin.get<Array<{ id: number }>>('/api/v1/academic/courses'),
+      admin.get<Array<{ id: number }>>('/api/v1/academic/semesters'),
+      admin.get<Array<{ id: number }>>('/api/v1/users/?role=LECTURER&limit=1'),
+    ])
+    const section = await admin.post<{ id: number }>('/api/v1/academic/sections', {
+      section_code: room, course_id: courses.body[0].id, semester_id: semesters.body[0].id,
+      lecturer_id: lecturers.body[0].id, room,
+    })
+    expect(section.status).toBe(201)
+    try {
+
     await page.goto('/dashboard')
     await login(page, 'admin', 'Admin@123456')
     await page.locator('aside').getByText('Máy quét phòng học').click()
     await expect(page).toHaveURL(/\/admin\/scanners$/)
     await page.getByRole('button', { name: 'Thêm máy quét' }).click()
     await page.getByLabel('Tên máy').fill(name)
-    await page.getByLabel('Phòng học').fill(room)
+    await page.getByLabel('Phòng học').selectOption(room)
     await page.getByLabel(/Mã PIN thoát/).fill('2468')
     await page.getByRole('button', { name: 'Tạo và lấy mã ghép nối' }).click()
     const code = (await page.getByTestId('pairing-code').innerText()).trim()
@@ -73,6 +88,10 @@ test.describe('Room scanner (kiosk)', () => {
     await row.getByRole('button', { name: `Xóa ${name}` }).click()
     await page.getByRole('button', { name: 'Xóa', exact: true }).click()
     await expect(page.getByRole('row').filter({ hasText: name })).toHaveCount(0)
+    } finally {
+      await admin.delete(`/api/v1/academic/sections/${section.body.id}`)
+      await admin.dispose()
+    }
   })
 
   test('lecturer live session shows the room scanner instead of a camera', async ({ page }) => {

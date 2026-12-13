@@ -312,11 +312,15 @@ function MainApp() {
   }
 
   const handleStartSession = async () => {
-    const targetClass = availableClasses.find((c) => c.classId === selectedClassIdToOpen)
-    if (!targetClass) return
+    // A stale selection (class list reloaded) falls back to the class the select shows.
+    const targetClass = availableClasses.find((c) => c.classId === selectedClassIdToOpen) ?? availableClasses[0]
+    if (!targetClass) {
+      showToast('Chưa có ca học nào để mở điểm danh', 'error')
+      return
+    }
 
     if (sessionService.hasActiveSessionForClass(targetClass.classId)) {
-      showToast(`Lớp ${targetClass.className} (${targetClass.classId}) đang có phiên mở! Không thể tạo trùng (TEA_02).`, 'error')
+      showToast(`Ca học ${targetClass.className} (${targetClass.classId}) đang có phiên điểm danh mở. Hãy đóng phiên đó trước khi mở phiên mới.`, 'error')
       return
     }
 
@@ -662,7 +666,7 @@ function MainApp() {
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Ca học</label>
                 <select
-                  value={selectedClassIdToOpen}
+                  value={availableClasses.some((c) => c.classId === selectedClassIdToOpen) ? selectedClassIdToOpen : availableClasses[0]?.classId ?? ''}
                   onChange={(e) => setSelectedClassIdToOpen(e.target.value)}
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
                 >

@@ -36,7 +36,7 @@ async function kiosk<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Device-Token': token } : {}), ...(init.headers || {}) },
   })
   const body = await res.json().catch(() => null)
-  if (!res.ok) throw new KioskError(body?.message || body?.detail || `Lỗi ${res.status}`, res.status)
+  if (!res.ok) throw new KioskError(body?.message || 'Có lỗi xảy ra. Đang thử lại…', res.status)
   return body as T
 }
 
@@ -257,10 +257,15 @@ function ScannerScreen({ onUnpaired }: { onUnpaired: () => void }) {
   const pressEnd = () => window.clearTimeout(pressTimerRef.current)
 
   const device = state?.device ?? (JSON.parse(localStorage.getItem(DEVICE_KEY) || 'null') as DeviceInfo | null)
+  // While scanning, the camera fills the whole screen and the rest floats over it.
+  const live = started && Boolean(session)
 
   return (
-    <div className="flex min-h-dvh select-none flex-col bg-slate-950 text-white" onContextMenu={(e) => e.preventDefault()}>
-      <header className="flex items-center justify-between gap-3 px-4 py-3">
+    <div
+      className={live ? 'relative h-dvh select-none overflow-hidden bg-black text-white' : 'flex min-h-dvh select-none flex-col bg-slate-950 text-white'}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <header className={`flex items-center justify-between gap-3 px-4 py-3 ${live ? 'absolute inset-x-0 top-0 z-20 bg-linear-to-b from-black/80 to-transparent pb-10' : ''}`}>
         <button
           type="button"
           onPointerDown={pressStart}
@@ -301,16 +306,11 @@ function ScannerScreen({ onUnpaired }: { onUnpaired: () => void }) {
             </p>
           )}
         </div>
-      ) : (
-        <div className="flex flex-1 flex-col gap-3 px-3 pb-4">
-          <div className="rounded-2xl bg-teal-500/10 px-4 py-2.5 text-center">
-            <div className="text-base font-bold text-teal-200">{session.course_name}</div>
-            <div className="text-xs text-teal-100/70">
-              {session.section_code} · {session.title.split(' - ')[0]} · {hhmm(session.start)}–{hhmm(session.end)} · muộn sau {hhmm(session.late_after)}
-            </div>
-          </div>
-          <div className="relative overflow-hidden rounded-3xl">
+      ) : session && (
+        <>
+          <div className="absolute inset-0">
             <WebcamCapture
+              fill
               autoCapture={scanning}
               captureIntervalMs={SCAN_MS}
               onCaptureFrame={onFrame}
@@ -320,12 +320,17 @@ function ScannerScreen({ onUnpaired }: { onUnpaired: () => void }) {
               showControls={false}
               isScanning={scanning}
               label="Nhìn thẳng vào camera"
-              overlayText="Nhìn thẳng vào camera"
+              overlayText="Cách máy 40–60 cm · nhìn thẳng vào camera"
             />
             {result && <ResultCard result={result} />}
           </div>
-          <p className="text-center text-sm text-slate-400">Đứng cách máy khoảng 40–60 cm, mỗi lần một người, nhìn thẳng vào camera.</p>
-        </div>
+          <div className="pointer-events-none absolute inset-x-3 top-16 z-20 rounded-2xl bg-black/50 px-4 py-2 text-center backdrop-blur-sm">
+            <div className="text-base font-bold text-teal-200">{session.course_name}</div>
+            <div className="text-xs text-teal-100/80">
+              {session.section_code} · {session.title.split(' - ')[0]} · {hhmm(session.start)}–{hhmm(session.end)} · muộn sau {hhmm(session.late_after)}
+            </div>
+          </div>
+        </>
       )}
 
       {askPin && <PinDialog onCancel={() => setAskPin(false)} onUnpaired={onUnpaired} />}

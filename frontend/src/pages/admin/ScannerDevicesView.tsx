@@ -228,13 +228,19 @@ function CreateDeviceModal({ rooms, onClose, onCreated }: { rooms: string[]; onC
       <form onSubmit={(e) => void submit(e)} className="space-y-4">
         <label className="block text-xs font-semibold text-slate-600">
           Tên máy
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="VD: Máy quét A101" className={input} required minLength={2} maxLength={100} />
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="VD: Máy cửa A101" className={input} required minLength={2} maxLength={100} />
         </label>
         <label className="block text-xs font-semibold text-slate-600">
           Phòng học
-          <input value={room} onChange={(e) => setRoom(e.target.value)} list="scanner-rooms" placeholder="VD: A101" className={input} required maxLength={50} />
-          <datalist id="scanner-rooms">{rooms.map((r) => <option key={r} value={r} />)}</datalist>
-          <span className="mt-1 block font-normal text-slate-400">Phải trùng với phòng của ca học. Máy tự quét cho phiên điểm danh đang mở ở phòng này.</span>
+          <select value={room} onChange={(e) => setRoom(e.target.value)} className={`${input} bg-white`} required disabled={!rooms.length}>
+            <option value="" disabled>{rooms.length ? '— Chọn phòng —' : 'Chưa có phòng nào'}</option>
+            {rooms.map((r) => <option key={r} value={r}>{r}</option>)}
+          </select>
+          <span className="mt-1 block font-normal text-slate-400">
+            {rooms.length
+              ? 'Danh sách phòng lấy từ các ca học. Máy tự quét cho phiên điểm danh đang mở ở phòng này.'
+              : 'Chưa ca học nào có phòng. Hãy gán phòng cho ca học (mục Ca học & lịch) trước.'}
+          </span>
         </label>
         <label className="block text-xs font-semibold text-slate-600">
           Mã PIN thoát (4–8 chữ số)
@@ -243,7 +249,7 @@ function CreateDeviceModal({ rooms, onClose, onCreated }: { rooms: string[]; onC
         </label>
         <div className="flex justify-end gap-2 pt-2">
           <button type="button" onClick={onClose} className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700">Hủy</button>
-          <button type="submit" disabled={busy || pin.length < 4} className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
+          <button type="submit" disabled={busy || pin.length < 4 || !room} className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
             {busy ? 'Đang tạo…' : 'Tạo và lấy mã ghép nối'}
           </button>
         </div>

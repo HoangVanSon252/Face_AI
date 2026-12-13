@@ -255,7 +255,7 @@ export const authService = {
     )
 
     if (!tokenRes || !tokenRes.access_token) {
-      throw new Error('Đăng nhập không thành công: Không nhận được token')
+      throw new Error('Đăng nhập không thành công. Vui lòng thử lại.')
     }
 
     setStoredToken(tokenRes.access_token)
@@ -1291,7 +1291,7 @@ export const faceService = {
       return await httpClient.post('/api/v1/face/detect-frame', { image_base64 })
     } catch (error) {
       // "Busy" only means the previous frames are still queued on a slow server.
-      if (error instanceof ApiError && error.status === 503 && /busy/i.test(error.message)) {
+      if (error instanceof ApiError && error.status === 503 && error.code === 'AI_BUSY') {
         return { detected: false, face_count: 0, confidence: 0, faces: [], busy: true }
       }
       // Not "no face": the recognition server could not be reached.
