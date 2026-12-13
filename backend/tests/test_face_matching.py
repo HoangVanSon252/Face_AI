@@ -213,3 +213,12 @@ def test_detect_frame_reports_an_unreachable_ai_service_instead_of_no_face(monke
         ai_client.detect_faces_fast("data:image/jpeg;base64,AAAA")
     assert err.value.status_code == 503
     assert "internal API key" in err.value.detail
+
+    def wrong_url(*_args, **_kwargs):
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    monkeypatch.setattr(ai_client, "_post", wrong_url)
+    with pytest.raises(HTTPException) as err:
+        ai_client.detect_faces_fast("data:image/jpeg;base64,AAAA")
+    assert err.value.status_code == 503
+    assert "AI_SERVICE_URL" in err.value.detail

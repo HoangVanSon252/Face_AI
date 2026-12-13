@@ -81,10 +81,13 @@ def detect_faces_fast(image_base64: str) -> dict[str, Any]:
         # must surface (503) so the page can say so instead of "no face found".
         if exc.status_code >= 500:
             raise
-        if exc.status_code in (401, 403):
-            # A wrong AI_INTERNAL_API_KEY would otherwise look like "no face" forever.
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="AI service rejected the internal API key",
-            ) from exc
-        return {"face_count": 0, "faces": []}
+        if exc.status_code in (400, 422):
+            return {"face_count": 0, "faces": []}
+        # 401/403 is a wrong AI_INTERNAL_API_KEY, 404 an AI_SERVICE_URL that is not
+        # the AI service: both would otherwise look like "no face" forever.
+        detail = (
+            "AI service rejected the internal API key"
+            if exc.status_code in (401, 403)
+            else f"AI service answered HTTP {exc.status_code}; check AI_SERVICE_URL"
+        )
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail) from exc
