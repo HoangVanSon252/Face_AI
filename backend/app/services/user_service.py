@@ -38,7 +38,10 @@ class UserService:
         elif user_in.role == RoleEnum.LECTURER:
             if not user_in.lecturer:
                 raise APIException(status_code=422, code="REQUEST_VALIDATION_ERROR", message="Phải gửi kèm thông tin lecturer")
-                
+
+            if db.query(Lecturer).filter(Lecturer.lecturer_code == user_in.lecturer.lecturer_code).first():
+                raise APIException(status_code=409, code="LECTURER_CODE_ALREADY_EXISTS", message="Mã giảng viên đã tồn tại")
+
             new_lecturer = Lecturer(user_id=new_user.id, **user_in.lecturer.model_dump())
             db.add(new_lecturer)
             

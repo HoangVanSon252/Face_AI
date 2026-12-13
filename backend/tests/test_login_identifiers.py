@@ -38,3 +38,16 @@ def test_username_email_or_code_any_case(db, login, expected):
 @pytest.mark.parametrize("login", ["", "   ", "nobody", "nobody@ptit.edu.vn", "SV2024002"])
 def test_unknown_logins(db, login):
     assert crud_user.get_user_for_login(db, login) is None
+
+
+def test_duplicate_lecturer_code_is_a_conflict_not_a_crash(db):
+    from app.core.exceptions import APIException
+    from app.schemas.user import UserCreate
+    from app.services.user_service import UserService
+
+    with pytest.raises(APIException) as err:
+        UserService.create_user(db, UserCreate(
+            username="gv02", email="gv02@ptit.edu.vn", password="x" * 12, full_name="GV 2",
+            role=RoleEnum.LECTURER, lecturer={"lecturer_code": "GV-CNTT-01"},
+        ))
+    assert err.value.status_code == 409
