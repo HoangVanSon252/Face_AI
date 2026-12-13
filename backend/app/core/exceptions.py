@@ -5,6 +5,44 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi import Request, status
 from datetime import datetime
 
+# Vietnamese labels for the form fields users actually type into.
+FIELD_LABELS = {
+    "email": "Email", "password": "Mật khẩu", "new_password": "Mật khẩu mới",
+    "current_password": "Mật khẩu hiện tại", "username": "Tên đăng nhập", "full_name": "Họ và tên",
+    "student_code": "Mã sinh viên", "lecturer_code": "Mã giảng viên", "role": "Vai trò",
+    "name": "Tên", "room": "Phòng học", "exit_pin": "Mã PIN", "code": "Mã",
+    "date_of_birth": "Ngày sinh", "phone": "Số điện thoại",
+}
+
+
+def describe_validation_error(error: dict) -> str:
+    """'Email: không đúng định dạng' instead of a bare 'invalid data'. Never echoes the input."""
+    if not error:
+        return "Dữ liệu không hợp lệ"
+    field = next((str(p) for p in reversed(error.get("loc", ())) if isinstance(p, str) and p != "body"), "")
+    label = FIELD_LABELS.get(field, field or "Dữ liệu")
+    kind = error.get("type", "")
+    ctx = error.get("ctx") or {}
+    msg = str(error.get("msg", ""))
+    if kind == "missing":
+        reason = "bắt buộc phải nhập"
+    elif "email" in msg.lower():
+        reason = "không đúng định dạng (ví dụ: ten@truong.edu.vn)"
+    elif kind == "string_too_short":
+        reason = f"quá ngắn (tối thiểu {ctx.get('min_length', '?')} ký tự)"
+    elif kind == "string_too_long":
+        reason = f"quá dài (tối đa {ctx.get('max_length', '?')} ký tự)"
+    elif kind == "string_pattern_mismatch":
+        reason = "sai định dạng"
+    elif kind in {"enum", "literal_error"}:
+        reason = "giá trị không hợp lệ"
+    elif kind == "value_error":
+        reason = msg.removeprefix("Value error, ")
+    else:
+        reason = "không hợp lệ"
+    return f"Dữ liệu không hợp lệ — {label}: {reason}"
+
+
 # Lớp Exception tùy chỉnh để ném ra các lỗi có kiểm soát trong hệ thống
 class APIException(Exception):
     def __init__(self, status_code: int, code: str, message: str, error: Optional[List] = None):
@@ -42,7 +80,7 @@ def setup_exception_handler(app):
             content={
                 "success": False,
                 "code": "VALIDATION_ERROR",
-                "message": "Dữ liệu không hợp lệ",
+                "message": describe_validation_error(first_error),
                 "data": None,
                 "error": {
                     "type": first_error.get("type", "validation_error"),

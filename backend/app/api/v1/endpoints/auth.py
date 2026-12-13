@@ -46,19 +46,22 @@ def login_access_token(
     Refresh Token được set vào HttpOnly Cookie.
     CSRF Token được set vào readable Cookie.
     """
+    # Username, email or student/lecturer code, any case.
+    user = crud_user.get_user_for_login(db, form_data.username)
+    # Lockout counts per account, so switching between its username, email and code
+    # (or their case) does not reset the failure counter.
+    lock_key = user.username.lower() if user else form_data.username.strip().lower()
     # Account locked after repeated failures (checked before the costly bcrypt).
-    if token_store.login_locked(form_data.username):
+    if token_store.login_locked(lock_key):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=f"Too many failed sign-in attempts. Try again in {settings.LOGIN_LOCKOUT_MINUTES} minutes.",
         )
-    # Xác thực thông tin đăng nhập
-    user = crud_user.get_user_by_username(db, username=form_data.username)
     password_hash = user.password_hash if user else ""
     # bcrypt takes ~0.3s of CPU: do not hold a pooled DB connection meanwhile.
     db.rollback()
     if not user or not security.verify_password(form_data.password, password_hash):
-        token_store.record_login_failure(form_data.username)
+        token_store.record_login_failure(lock_key)
         write_audit_log(
             db,
             action="Failed_Login_Attempt",
@@ -97,7 +100,7 @@ def login_access_token(
             detail="Inactive user",
         )
 
-    token_store.clear_login_failures(form_data.username)
+    token_store.clear_login_failures(lock_key)
     # Stored in UTC like every other timestamp; committed with the refresh token below.
     user.last_login_at = datetime.utcnow()
 

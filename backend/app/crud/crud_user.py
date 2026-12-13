@@ -18,6 +18,29 @@ def get_user_by_email(db: Session, email: str) -> User | None:
 def get_user_by_username(db: Session, username: str) -> User | None:
     return db.query(User).filter(User.username == username).first()
 
+
+def get_user_for_login(db: Session, login: str) -> User | None:
+    """The sign-in box accepts a username, an email or a student/lecturer code, in any case.
+
+    Compared in lower case on purpose: TiDB's default collation is case-sensitive,
+    unlike MySQL's, and people type 'SV001' for an account created as 'sv001'.
+    Username wins over email, email over codes, so one input never matches two accounts.
+    """
+    from sqlalchemy import func
+    from app.models.user import Lecturer, Student
+
+    key = (login or "").strip().lower()
+    if not key:
+        return None
+    user = db.query(User).filter(func.lower(User.username) == key).first()
+    if user is None and "@" in key:
+        user = db.query(User).filter(func.lower(User.email) == key).first()
+    if user is None:
+        user = db.query(User).join(Student, Student.user_id == User.id).filter(func.lower(Student.student_code) == key).first()
+    if user is None:
+        user = db.query(User).join(Lecturer, Lecturer.user_id == User.id).filter(func.lower(Lecturer.lecturer_code) == key).first()
+    return user
+
 def create_user(db: Session, user: UserCreate) -> User:
     hashed_password = get_password_hash(user.password)
     db_user = User(

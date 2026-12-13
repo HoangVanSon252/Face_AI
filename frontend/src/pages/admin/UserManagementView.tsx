@@ -111,11 +111,17 @@ export function UserManagementView({ currentUser, onUserUpdated }: UserManagemen
       showToast('Họ tên và email không được để trống!', 'error')
       return
     }
-    const updated = await adminUserService.updateUser(editInfoUser, {
-      fullName: editFullName.trim(),
-      email: editEmail.trim(),
-      department: editDepartment.trim(),
-    })
+    let updated: User
+    try {
+      updated = await adminUserService.updateUser(editInfoUser, {
+        fullName: editFullName.trim(),
+        email: editEmail.trim(),
+        department: editDepartment.trim(),
+      })
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Không cập nhật được tài khoản', 'error')
+      return
+    }
     if (currentUser && (currentUser.id === updated.id || currentUser.userId === updated.userId)) {
       onUserUpdated?.(updated)
     }
@@ -154,15 +160,21 @@ export function UserManagementView({ currentUser, onUserUpdated }: UserManagemen
       showToast('Vui lòng điền đủ mã định danh, họ tên và email!', 'error')
       return
     }
-    await adminUserService.createUser({
-      userId: formUserId.toUpperCase().trim(),
-      username: formUsername.trim() || formUserId.toLowerCase().trim(),
-      fullName: formFullName.trim(),
-      email: formEmail.trim(),
-      role: formRole,
-      department: formDepartment,
-      isActive: true,
-    }, formPassword)
+    try {
+      await adminUserService.createUser({
+        userId: formUserId.toUpperCase().trim(),
+        username: formUsername.trim() || formUserId.toLowerCase().trim(),
+        fullName: formFullName.trim(),
+        email: formEmail.trim(),
+        role: formRole,
+        department: formDepartment,
+        isActive: true,
+      }, formPassword)
+    } catch (err: unknown) {
+      // Keep the form open with what was typed, and say which field is wrong.
+      showToast(err instanceof Error ? err.message : 'Không tạo được tài khoản', 'error')
+      return
+    }
     showToast(`Đã tạo tài khoản người dùng ${formFullName}!`, 'success')
     setShowCreateModal(false)
     setFormUserId('')
