@@ -15,7 +15,9 @@ def upgrade() -> None:
     op.execute("ALTER TABLE users MODIFY role ENUM('STUDENT','LECTURER','ADMIN','OWNER') NOT NULL")
     # Exactly one owner, enforced by the database: the generated column is 1 for the
     # owner and NULL for everyone else, and a UNIQUE index allows any number of NULLs.
-    op.execute("ALTER TABLE users ADD COLUMN owner_slot TINYINT GENERATED ALWAYS AS (IF(role = 'OWNER', 1, NULL)) STORED")
+    # VIRTUAL, not STORED: TiDB cannot add a stored generated column with ALTER TABLE,
+    # and both MySQL and TiDB can put a unique index on a virtual one.
+    op.execute("ALTER TABLE users ADD COLUMN owner_slot TINYINT GENERATED ALWAYS AS (IF(role = 'OWNER', 1, NULL)) VIRTUAL")
     op.execute("CREATE UNIQUE INDEX uq_users_single_owner ON users (owner_slot)")
 
 
