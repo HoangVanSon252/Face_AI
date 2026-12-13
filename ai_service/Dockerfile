@@ -18,7 +18,7 @@ COPY . .
 # Optional: bake an InsightFace pack into the image (hosted deploys, e.g. Render sets
 # FACE_MODEL_NAME=buffalo_s), so a cold start does not download it again.
 ARG FACE_MODEL_NAME=""
-RUN if [ -n "$FACE_MODEL_NAME" ]; then python -c "from insightface.app import FaceAnalysis; FaceAnalysis(name='$FACE_MODEL_NAME', allowed_modules=['detection','recognition'], providers=['CPUExecutionProvider']).prepare(ctx_id=-1)"; fi
+RUN if [ -n "$FACE_MODEL_NAME" ]; then python -c "from insightface.utils.storage import ensure_available; ensure_available('models', '$FACE_MODEL_NAME', root='~/.insightface')" && rm -f /root/.insightface/models/*.zip; fi
 
 EXPOSE 8002
 
