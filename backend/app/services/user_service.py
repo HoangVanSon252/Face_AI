@@ -13,6 +13,8 @@ class UserService:
         
         if db.query(User).filter(User.email == user_in.email).first():
             raise APIException(status_code=409, code="EMAIL_ALREADY_EXISTS", message="Email đã được sử dụng")
+        if user_in.lecturer and db.query(Lecturer).filter(Lecturer.lecturer_code == user_in.lecturer.lecturer_code).first():
+            raise APIException(status_code=409, code="LECTURER_CODE_ALREADY_EXISTS", message="Mã giảng viên đã tồn tại")
         # 2. Tạo User chính
         new_user = User(
             username=user_in.username,
@@ -27,7 +29,7 @@ class UserService:
         # 3. Tạo Hồ sơ tương ứng theo Role
         if user_in.role == RoleEnum.STUDENT:
             if not user_in.student:
-                raise APIException(status_code=422, code="REQUEST_VALIDATION_ERROR", message="Phải gửi kèm thông tin student")
+                raise APIException(status_code=422, code="REQUEST_VALIDATION_ERROR", message="Tài khoản sinh viên cần có mã sinh viên")
             
             if db.query(Student).filter(Student.student_code == user_in.student.student_code).first():
                 raise APIException(status_code=409, code="STUDENT_CODE_ALREADY_EXISTS", message="Mã sinh viên đã tồn tại")
@@ -37,10 +39,7 @@ class UserService:
             
         elif user_in.role == RoleEnum.LECTURER:
             if not user_in.lecturer:
-                raise APIException(status_code=422, code="REQUEST_VALIDATION_ERROR", message="Phải gửi kèm thông tin lecturer")
-
-            if db.query(Lecturer).filter(Lecturer.lecturer_code == user_in.lecturer.lecturer_code).first():
-                raise APIException(status_code=409, code="LECTURER_CODE_ALREADY_EXISTS", message="Mã giảng viên đã tồn tại")
+                raise APIException(status_code=422, code="REQUEST_VALIDATION_ERROR", message="Tài khoản giảng viên cần có mã giảng viên")
 
             new_lecturer = Lecturer(user_id=new_user.id, **user_in.lecturer.model_dump())
             db.add(new_lecturer)

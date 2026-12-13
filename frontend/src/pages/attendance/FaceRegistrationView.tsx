@@ -933,7 +933,7 @@ export function FaceRegistrationView({
                   {
                     step: '4',
                     title: 'Mã hóa tự động lên hệ thống AI',
-                    desc: 'Sau đủ 5 mẫu ảnh, dữ liệu sẽ tự động gửi và tạo hồ sơ ArcFace.',
+                    desc: 'Sau đủ 5 mẫu ảnh, hệ thống tự động lưu hồ sơ khuôn mặt của bạn.',
                   },
                 ].map((item) => (
                   <div key={item.step} className="p-2.5 rounded-lg border border-slate-100 bg-slate-50/60 flex items-start gap-3">
@@ -978,7 +978,7 @@ export function FaceRegistrationView({
                 {loadingProfile
                   ? 'Vui lòng đợi giây lát...'
                   : registered
-                  ? 'Khuôn mặt đã được lưu trữ trong cơ sở dữ liệu MySQL và vector InsightFace 512-D.'
+                  ? 'Khuôn mặt của bạn đã được lưu an toàn. Từ giờ bạn có thể điểm danh bằng khuôn mặt.'
                   : 'Hãy làm theo hướng dẫn các mũi tên trực tiếp trên màn hình camera để hoàn tất 5 góc mặt.'}
               </p>
             </div>

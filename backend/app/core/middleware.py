@@ -52,7 +52,7 @@ class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
                 content={
                     "success": False,
                     "code": "REQUEST_TOO_LARGE",
-                    "message": "Request body exceeds the allowed size",
+                    "message": "Dữ liệu gửi lên quá lớn.",
                     "data": None,
                     "error": None,
                 },
@@ -107,7 +107,7 @@ class UnhandledErrorMiddleware(BaseHTTPMiddleware):
             logger.exception("Unhandled error on %s %s", request.method, request.url.path)
             return JSONResponse(
                 status_code=500,
-                content={"success": False, "code": "INTERNAL_SERVER_ERROR", "message": "Đã có lỗi xảy ra", "data": None, "error": None},
+                content={"success": False, "code": "INTERNAL_SERVER_ERROR", "message": "Hệ thống đang gặp sự cố. Vui lòng thử lại sau ít phút.", "data": None, "error": None},
             )
 
 

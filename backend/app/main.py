@@ -2,8 +2,8 @@ from contextlib import asynccontextmanager
 
 from app.database import Base, engine
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
-from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from app.core.config import settings
 from app.core.metrics import MetricsMiddleware, metrics_endpoint
@@ -40,7 +40,16 @@ app = FastAPI(
 
 # Gắn Rate Limiter vào app
 app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+def _rate_limited(request, exc):
+    """slowapi's 429 in the app's usual JSON shape, in plain Vietnamese."""
+    response = JSONResponse(
+        status_code=429,
+        content={"success": False, "code": "RATE_LIMITED", "message": "Bạn thao tác quá nhanh. Vui lòng chờ một chút rồi thử lại.", "data": None, "error": None},
+    )
+    return request.app.state.limiter._inject_headers(response, request.state.view_rate_limit)
+
+
+app.add_exception_handler(RateLimitExceeded, _rate_limited)
 
 # Kích hoạt toàn bộ middlewares
 setup_middlewares(app)

@@ -5,6 +5,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi import Request, status
 from datetime import datetime
 
+from app.core.user_messages import to_user_message
+
 # Vietnamese labels for the form fields users actually type into.
 FIELD_LABELS = {
     "email": "Email", "password": "Mật khẩu", "new_password": "Mật khẩu mới",
@@ -57,12 +59,13 @@ def setup_exception_handler(app):
     @app.exception_handler(APIException)
     async def api_exception_handler(request: Request, exc: APIException):
         request.state.log_message = f"{exc.code}: {exc.message}"
+        message, _ = to_user_message(exc.status_code, exc.message)
         return JSONResponse(
             status_code=exc.status_code,
             content={
                 "success": False,
                 "code": exc.code,
-                "message": exc.message,
+                "message": message,
                 "data": None,
                 "error": exc.error,
                 "time_stamp": datetime.now().isoformat()
@@ -76,32 +79,32 @@ def setup_exception_handler(app):
         location = ".".join(str(part) for part in first_error.get("loc", ()))
         # Field location and rule only: never the submitted value (it may be a password).
         request.state.log_message = f"Validation: {location} {first_error.get('msg', '')}".strip()
+        message = describe_validation_error(first_error)
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content={
                 "success": False,
                 "code": "VALIDATION_ERROR",
-                "message": describe_validation_error(first_error),
+                "message": message,
                 "data": None,
-                "error": {
-                    "type": first_error.get("type", "validation_error"),
-                    "message": first_error.get("msg", "Invalid request"),
-                },
+                "error": {"type": first_error.get("type", "validation_error"), "message": message},
             }
         )
 
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(request: Request, exc: StarletteHTTPException):
         request.state.log_message = str(exc.detail)
+        message, code = to_user_message(exc.status_code, exc.detail)
         return JSONResponse(
             status_code=exc.status_code,
             content={
                 "success": False,
-                "code": "HTTP_EXCEPTION",
-                "message": exc.detail,
+                "code": code or "HTTP_EXCEPTION",
+                "message": message,
                 "data": None,
                 "error": None
-            }
+            },
+            headers=getattr(exc, "headers", None),
         )
 
     @app.exception_handler(Exception)
@@ -111,7 +114,7 @@ def setup_exception_handler(app):
             content={
                 "success": False,
                 "code": "INTERNAL_SERVER_ERROR",
-                "message": "Đã có lỗi xảy ra",
+                "message": "Hệ thống đang gặp sự cố. Vui lòng thử lại sau ít phút.",
                 "data": None,
                 "error": None,
             }

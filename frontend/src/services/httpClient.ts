@@ -157,7 +157,7 @@ export async function request<T>(endpoint: string, options: RequestOptions = {})
     response = await fetch(url, fetchOptions)
   } catch (err) {
     throw new ApiError(
-      'Không thể kết nối đến máy chủ Backend. Vui lòng kiểm tra server backend đang chạy (http://127.0.0.1:8000).',
+      'Không kết nối được tới hệ thống. Hãy kiểm tra mạng rồi thử lại sau ít phút.',
       0,
       'NETWORK_ERROR'
     )
@@ -213,9 +213,7 @@ export async function request<T>(endpoint: string, options: RequestOptions = {})
     if (responseData) {
       if (typeof responseData.detail === 'string') {
         errorMsg = responseData.detail
-      } else if (Array.isArray(responseData.detail)) {
-        errorMsg = responseData.detail.map((d: any) => `${d.loc?.join('.')}: ${d.msg}`).join(', ')
-      } else if (responseData.message) {
+      } else if (typeof responseData.message === 'string' && responseData.message) {
         errorMsg = responseData.message
       }
       errorCode = responseData.code
@@ -223,9 +221,7 @@ export async function request<T>(endpoint: string, options: RequestOptions = {})
 
     if (!endpoint.includes('/auth/login')) {
       const isSessionDead = response.status === 401
-      const isAccountLocked =
-        response.status === 403 &&
-        (errorMsg.toLowerCase().includes('inactive') || errorMsg.toLowerCase().includes('locked'))
+      const isAccountLocked = response.status === 403 && errorCode === 'ACCOUNT_LOCKED'
       if (isSessionDead || isAccountLocked) {
         removeStoredToken()
         if (typeof window !== 'undefined') {

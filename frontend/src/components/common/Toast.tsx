@@ -15,11 +15,20 @@ interface ToastContextType {
 
 const ToastContext = createContext<ToastContextType | undefined>(undefined)
 
+const VIETNAMESE = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i
+
+/** A raw program error (TypeError, an English server detail) never reaches the screen. */
+export function readableMessage(message: string, type: ToastType): string {
+  if (type !== 'error' || VIETNAMESE.test(message)) return message
+  return 'Đã có lỗi xảy ra. Vui lòng thử lại hoặc tải lại trang.'
+}
+
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([])
   const recentMessages = useRef(new Map<string, number>())
 
-  const showToast = useCallback((message: string, type: ToastType = 'success') => {
+  const showToast = useCallback((raw: string, type: ToastType = 'success') => {
+    const message = readableMessage(raw, type)
     const id = Date.now()
     const key = `${type}:${message}`
     if (id - (recentMessages.current.get(key) || 0) < 3500) return

@@ -4,7 +4,6 @@ import {
   CalendarCheck,
   Clock3,
   ShieldCheck,
-  Database,
   Server,
   Cpu,
   ArrowRight,
@@ -14,7 +13,7 @@ import {
 } from 'lucide-react'
 import type { User, AttendanceSession, ClassItem, AuditLog } from '../../types'
 import { adminUserService } from '../../services/adminUsers'
-import { sessionService, classService, auditService, healthService } from '../../services/api'
+import { sessionService, classService, auditService, healthService, scannerService } from '../../services/api'
 import { cn } from '../../lib/utils'
 
 interface AdminDashboardProps {
@@ -29,6 +28,7 @@ export function AdminDashboard({ onGoToUsers, onGoToAuditLogs }: AdminDashboardP
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([])
   const [apiOnline, setApiOnline] = useState<boolean>(true)
   const [apiLatency, setApiLatency] = useState<number>(25)
+  const [scanners, setScanners] = useState<{ total: number; online: number } | null>(null)
   const [loading, setLoading] = useState<boolean>(true)
 
   useEffect(() => {
@@ -41,8 +41,11 @@ export function AdminDashboard({ onGoToUsers, onGoToAuditLogs }: AdminDashboardP
           sessionService.getSessions().catch(() => []),
           classService.getClasses().catch(() => []),
           auditService.getLogs().catch(() => []),
-          healthService.checkHealth().catch(() => true),
+          healthService.checkHealth().catch(() => false),
         ])
+        void scannerService.list()
+          .then((list) => setScanners({ total: list.length, online: list.filter((d) => d.online).length }))
+          .catch(() => setScanners(null))
         const t1 = performance.now()
         setApiLatency(Math.max(12, Math.round(t1 - t0)))
         setApiOnline(isHealthy)
@@ -117,8 +120,8 @@ export function AdminDashboard({ onGoToUsers, onGoToAuditLogs }: AdminDashboardP
         <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-5">
           <div className="border-b border-slate-100 pb-4 mb-4 flex items-center justify-between flex-wrap gap-2">
             <div>
-              <h2 className="text-base font-bold text-slate-800">Sức khỏe dịch vụ & hạ tầng</h2>
-              <p className="text-xs text-slate-500 mt-0.5">Giám sát thời gian thực (FastAPI + Aiven Cloud MySQL)</p>
+              <h2 className="text-base font-bold text-slate-800">Tình trạng hệ thống</h2>
+              <p className="text-xs text-slate-500 mt-0.5">Hệ thống và máy quét có đang hoạt động không</p>
             </div>
             <span
               className={cn(
@@ -134,19 +137,18 @@ export function AdminDashboard({ onGoToUsers, onGoToAuditLogs }: AdminDashboardP
                   apiOnline ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'
                 )}
               />
-              {apiOnline ? 'Tất cả dịch vụ xanh' : 'Mất kết nối API'}
+              {apiOnline ? 'Hoạt động bình thường' : 'Đang gián đoạn'}
             </span>
           </div>
 
           <div className="space-y-4">
-            {/* Service 1 */}
             <div className="p-3 bg-slate-50/70 rounded-lg border border-slate-100">
               <div className="flex items-center justify-between text-xs font-medium text-slate-700 mb-1.5">
                 <span className="flex items-center gap-2 font-semibold">
-                  <Server size={15} className="text-teal-600" /> Backend API (FastAPI)
+                  <Server size={15} className="text-teal-600" /> Hệ thống điểm danh
                 </span>
                 <span className="text-slate-500">
-                  {apiOnline ? `Online · ${apiLatency}ms` : 'Offline'}
+                  {apiOnline ? `Hoạt động · phản hồi ${(apiLatency / 1000).toFixed(1)} giây` : 'Không kết nối được'}
                 </span>
               </div>
               <div className="w-full bg-slate-200/70 h-2 rounded-full overflow-hidden">
@@ -157,29 +159,20 @@ export function AdminDashboard({ onGoToUsers, onGoToAuditLogs }: AdminDashboardP
               </div>
             </div>
 
-            {/* Service 2 */}
             <div className="p-3 bg-slate-50/70 rounded-lg border border-slate-100">
               <div className="flex items-center justify-between text-xs font-medium text-slate-700 mb-1.5">
                 <span className="flex items-center gap-2 font-semibold">
-                  <Database size={15} className="text-teal-600" /> Cơ sở dữ liệu (Aiven Cloud MySQL 8.0)
+                  <Cpu size={15} className="text-teal-600" /> Máy quét phòng học
                 </span>
-                <span className="text-slate-500">SSL CA · Kết nối ổn định</span>
+                <span className="text-slate-500">
+                  {scanners === null ? 'Đang kiểm tra…' : scanners.total === 0 ? 'Chưa có máy quét nào' : `${scanners.online}/${scanners.total} máy đang trực tuyến`}
+                </span>
               </div>
               <div className="w-full bg-slate-200/70 h-2 rounded-full overflow-hidden">
-                <div className="bg-teal-600 h-full rounded-full" style={{ width: '100%' }} />
-              </div>
-            </div>
-
-            {/* Service 3 */}
-            <div className="p-3 bg-slate-50/70 rounded-lg border border-slate-100">
-              <div className="flex items-center justify-between text-xs font-medium text-slate-700 mb-1.5">
-                <span className="flex items-center gap-2 font-semibold">
-                  <Cpu size={15} className="text-teal-600" /> Dịch vụ AI (Microservice độc lập)
-                </span>
-                <span className="text-slate-500">Mô hình trích xuất InsightFace 512D</span>
-              </div>
-              <div className="w-full bg-slate-200/70 h-2 rounded-full overflow-hidden">
-                <div className="bg-teal-600 h-full rounded-full" style={{ width: '100%' }} />
+                <div
+                  className="bg-teal-600 h-full rounded-full"
+                  style={{ width: scanners && scanners.total ? `${Math.round((scanners.online / scanners.total) * 100)}%` : '0%' }}
+                />
               </div>
             </div>
           </div>

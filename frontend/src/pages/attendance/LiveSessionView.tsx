@@ -443,7 +443,7 @@ export function LiveSessionView({ session, onCloseSession, canOperate }: LiveSes
                         disabled={markingId === stu.id}
                         onClick={() => void markManually(stu)}
                         className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
-                        title="Camera không nhận được: điểm danh thủ công (giờ server quyết định đúng giờ/trễ)"
+                        title="Máy quét không nhận ra: điểm danh thủ công (hệ thống tự tính đúng giờ hay muộn)"
                       >
                         Có mặt
                       </button>
