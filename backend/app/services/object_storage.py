@@ -1,4 +1,5 @@
 import base64
+import logging
 import hashlib
 import re
 import time
@@ -12,10 +13,21 @@ from fastapi import HTTPException, status
 
 from app.core.config import settings
 
+logger = logging.getLogger(__name__)
+
 # Chỉ chấp nhận JPEG/PNG từ webcam; không nhận SVG, HTML hoặc file tùy ý.
 DATA_URL_PATTERN = re.compile(
     r"^data:(image/(?:jpeg|png));base64,([A-Za-z0-9+/=\s]+)$"
 )
+
+
+def storage_configured() -> bool:
+    """Evidence photos are optional: without object storage, check-ins are kept without a photo."""
+    return bool(
+        settings.OBJECT_STORAGE_ENDPOINT
+        and settings.OBJECT_STORAGE_ACCESS_KEY
+        and settings.OBJECT_STORAGE_SECRET_KEY
+    )
 
 
 def _client():
@@ -48,6 +60,9 @@ def ensure_bucket() -> None:
     Tạo bucket một lần nếu chưa tồn tại.
     Không public bucket: ảnh chỉ được truy cập qua Backend/presigned URL.
     """
+    if not storage_configured():
+        logger.warning("Object storage is not configured: attendance evidence photos will not be stored")
+        return
     client = _client()
 
     # Compose starts the S3 container first, but its API can need a few seconds.
@@ -181,6 +196,34 @@ def create_download_url(object_uri: str, expires_in_seconds: int = 300) -> str:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Unable to generate evidence download URL",
         ) from exc
+
+
+def read_object(object_uri: str) -> tuple[bytes, str]:
+    """Return (bytes, content type) of a stored evidence image.
+
+    The backend streams evidence itself, so browsers never need to reach the
+    internal object-storage hostname that presigned URLs point to.
+    """
+    prefix = f"s3://{settings.OBJECT_STORAGE_BUCKET}/"
+    if not object_uri.startswith(prefix):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid object storage URI",
+        )
+    try:
+        obj = _client().get_object(Bucket=settings.OBJECT_STORAGE_BUCKET, Key=object_uri[len(prefix):])
+    except ClientError as exc:
+        code = exc.response.get("Error", {}).get("Code", "")
+        if code in {"404", "NoSuchKey"}:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Evidence image not found") from exc
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Unable to read evidence image",
+        ) from exc
+    content_type = obj.get("ContentType") or "image/jpeg"
+    if content_type not in {"image/jpeg", "image/png"}:
+        content_type = "image/jpeg"
+    return obj["Body"].read(), content_type
 
 
 def delete_object(object_uri: str) -> None:

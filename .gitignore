@@ -66,6 +66,10 @@ backend/media/
 
 # Biometric model weights are large/licensed artifacts; configure their local path via .env.
 ai_service/models/*.onnx
+# The two MiniFASNet liveness models (Apache-2.0, see MiniFASNet-LICENSE.txt) ship with the repo
+# so hosted builds (Render) need no PyTorch export step.
+!ai_service/models/minifasnet_v2_2.7.onnx
+!ai_service/models/minifasnet_v1se_4.0.onnx
 
 # ==========================================
 # OS & IDE

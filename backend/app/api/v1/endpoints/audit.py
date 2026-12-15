@@ -14,9 +14,9 @@ def list_audit_logs(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=100),
     db: Session = Depends(dependencies.get_db),
-    _: User = Depends(dependencies.require_role([RoleEnum.ADMIN.value])),
+    _: User = Depends(dependencies.require_role([RoleEnum.ADMIN.value, RoleEnum.OWNER.value])),
 ):
-    # The audit trail names endpoints and internal actions: administrators only.
+    # The audit trail names endpoints and internal actions: administrators and the system owner only.
     # Students and lecturers get business notifications instead (/notifications).
     query = db.query(AuditLog)
     return (

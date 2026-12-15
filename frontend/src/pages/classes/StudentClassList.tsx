@@ -152,7 +152,7 @@ export function StudentClassList({ role }: Props) {
         <div>
           <div className="flex items-center gap-2">
             <span className="rounded-md border border-teal-200 bg-teal-50 px-2.5 py-0.5 text-[11px] font-bold tracking-wider text-teal-800 uppercase">
-              QUẢN LÝ LỚP SINH VIÊN
+              {role === 'admin' ? 'DANH MỤC NỀN · LỚP SINH VIÊN' : 'LỚP SINH VIÊN'}
             </span>
             <span className="text-xs text-slate-400">·</span>
             <span className="text-xs font-semibold text-slate-500">

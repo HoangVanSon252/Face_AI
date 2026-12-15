@@ -10,7 +10,9 @@ import type {
   Subject,
 } from '../types'
 import {
+  ApiError,
   httpClient,
+  requestObjectUrl,
   setStoredToken,
   removeStoredToken,
 } from './httpClient'
@@ -21,7 +23,7 @@ interface BackendUserResponse {
   id: number
   email: string
   full_name: string
-  role: 'ADMIN' | 'LECTURER' | 'STUDENT' | 'admin' | 'lecturer' | 'student'
+  role: 'OWNER' | 'ADMIN' | 'LECTURER' | 'STUDENT' | 'owner' | 'admin' | 'lecturer' | 'student'
   status: 'ACTIVE' | 'INACTIVE' | 'LOCKED' | 'active' | 'inactive' | 'locked'
   student_profile?: {
     user_id: number
@@ -69,6 +71,8 @@ interface BackendSectionItem {
   semester_id: number
   lecturer_id: number
   room?: string
+  weekday?: number | null
+  slot?: number | null
   status: string
 }
 
@@ -135,13 +139,34 @@ interface BackendAuditLogItem {
 }
 
 // ─── Helpers to map Backend -> Frontend ───────────────────────
+/** Role of the signed-in user, so shared loaders skip calls this role is not allowed to make. */
+let sessionRole: Role | null = null
+const isStaff = () => sessionRole === 'admin' || sessionRole === 'teacher'
+/** User lookup table for staff; students may not list users, so they get an empty table. */
+const staffUsers = (): Promise<User[]> => (isStaff() ? adminUserService.getUsers().catch(() => []) : Promise.resolve([]))
+
+const ROLE_FROM_BACKEND: Record<string, Role> = { student: 'student', lecturer: 'teacher', admin: 'admin', owner: 'owner' }
+
+/**
+ * A role this build does not know (e.g. a page loaded before a deploy added one) is
+ * refused instead of being treated as a student: an unknown role must never fall back
+ * to some other role's screens.
+ */
+export class UnknownRoleError extends Error {
+  constructor(role: string) {
+    super(`Ứng dụng vừa được cập nhật (vai trò "${role}" chưa có trong trang đang mở). Vui lòng tải lại trang (F5) rồi đăng nhập.`)
+    this.name = 'UnknownRoleError'
+  }
+}
+
 function mapBackendUserToFrontend(u: BackendUserResponse): User {
   const rawRole = (u.role || '').toLowerCase()
-  const role: Role = rawRole === 'lecturer' ? 'teacher' : rawRole === 'admin' ? 'admin' : 'student'
+  const role = ROLE_FROM_BACKEND[rawRole]
+  if (!role) throw new UnknownRoleError(u.role)
   const userId =
     u.student_profile?.student_code ||
     u.lecturer_profile?.lecturer_code ||
-    (role === 'admin' ? `AD${u.id.toString().padStart(4, '0')}` : `USR${u.id.toString().padStart(4, '0')}`)
+    (role === 'owner' ? 'OWNER' : role === 'admin' ? `AD${u.id.toString().padStart(4, '0')}` : `USR${u.id.toString().padStart(4, '0')}`)
   const department = u.student_profile?.major || u.lecturer_profile?.department || 'Khoa Công nghệ thông tin'
 
   const initials = u.full_name
@@ -202,7 +227,9 @@ export const authService = {
     try {
       const profile = await httpClient.get<BackendUserResponse>('/api/v1/auth/me')
       if (profile && profile.id) {
-        return mapBackendUserToFrontend(profile)
+        const user = mapBackendUserToFrontend(profile)
+        sessionRole = user.role
+        return user
       }
       return null
     } catch {
@@ -228,13 +255,21 @@ export const authService = {
     )
 
     if (!tokenRes || !tokenRes.access_token) {
-      throw new Error('Đăng nhập không thành công: Không nhận được token')
+      throw new Error('Đăng nhập không thành công. Vui lòng thử lại.')
     }
 
     setStoredToken(tokenRes.access_token)
 
     const profile = await httpClient.get<BackendUserResponse>('/api/v1/auth/me')
-    return mapBackendUserToFrontend(profile)
+    try {
+      const user = mapBackendUserToFrontend(profile)
+      sessionRole = user.role
+      return user
+    } catch (err) {
+      // Do not stay signed in with a role this page cannot handle.
+      await authService.logout().catch(() => undefined)
+      throw err
+    }
   },
 
   register: async (data: RegisterFormData): Promise<User> => {
@@ -252,7 +287,13 @@ export const authService = {
     )
   },
 
+  /** Every role; all sessions are signed out afterwards. */
+  changePassword: async (currentPassword: string, newPassword: string): Promise<void> => {
+    await httpClient.post('/api/v1/auth/change-password', { current_password: currentPassword, new_password: newPassword })
+  },
+
   logout: async (): Promise<void> => {
+    sessionRole = null
     try {
       await httpClient.post('/api/v1/auth/logout')
     } catch (e) {
@@ -304,10 +345,12 @@ export const userService = {
 export const classService = {
   getClasses: async (): Promise<ClassItem[]> => {
     try {
+      // Rosters (enrollments, user list) are staff-only: students would only collect 403s.
+      const staff = isStaff()
       const [courses, sections, users] = await Promise.all([
         httpClient.get<BackendCourseItem[]>('/api/v1/academic/courses').catch(() => []),
         httpClient.get<BackendSectionItem[]>('/api/v1/academic/sections').catch(() => []),
-        adminUserService.getUsers().catch(() => []),
+        staffUsers(),
       ])
 
       if (!Array.isArray(sections) || sections.length === 0) {
@@ -316,25 +359,23 @@ export const classService = {
 
       const teachers = users.filter((u) => u.role === 'teacher')
       const mappedClasses: ClassItem[] = []
+      // One request per ca học, in parallel rather than one after another.
+      const rosters = staff
+        ? await Promise.all(sections.map((sec) =>
+            httpClient.get<BackendEnrollmentItem[]>(`/api/v1/academic/sections/${sec.id}/enrollments`).catch(() => [] as BackendEnrollmentItem[])))
+        : sections.map(() => [] as BackendEnrollmentItem[])
 
-      for (const sec of sections) {
+      for (const [index, sec] of sections.entries()) {
         const c = Array.isArray(courses) ? courses.find((crs) => crs.id === sec.course_id) : undefined
         const lecturer = teachers.find((t) => t.id === sec.lecturer_id)
 
-        let enrolledStudentIds: string[] = []
-        try {
-          const enrollments = await httpClient.get<BackendEnrollmentItem[]>(
-            `/api/v1/academic/sections/${sec.id}/enrollments`
-          )
-          if (Array.isArray(enrollments)) {
-            enrolledStudentIds = enrollments.map((e) => {
+        const enrollments = rosters[index]
+        const enrolledStudentIds: string[] = Array.isArray(enrollments)
+          ? enrollments.map((e) => {
               const matchedStudent = users.find((u) => u.id === e.student_id)
               return matchedStudent ? matchedStudent.userId : `SV${e.student_id}`
             })
-          }
-        } catch {
-          // ignore enrollment fetch errors
-        }
+          : []
 
         mappedClasses.push({
           id: sec.id,
@@ -342,7 +383,7 @@ export const classService = {
           className: c ? c.course_name : `Học phần ${sec.section_code}`,
           teacherId: sec.lecturer_id || 0,
           teacherName: lecturer ? lecturer.fullName : 'Giảng viên',
-          room: sec.room || 'Phòng A-301',
+          room: sec.room || '',
           schedule: 'Thứ 2 · 08:00 - 10:00',
           department: lecturer?.department || 'Khoa Công nghệ thông tin',
           studentCount: enrolledStudentIds.length,
@@ -350,6 +391,9 @@ export const classService = {
           studentIds: enrolledStudentIds,
           courseId: sec.course_id,
           courseCode: c?.course_code,
+          semesterId: sec.semester_id,
+          weekday: sec.weekday ?? null,
+          slot: sec.slot ?? null,
         })
       }
 
@@ -472,13 +516,17 @@ export const classService = {
     semesterId: number
     lecturerId: number
     room?: string
+    weekday?: number
+    slot?: number
   }): Promise<BackendSectionItem> => {
     return httpClient.post<BackendSectionItem>('/api/v1/academic/sections', {
       section_code: data.sectionCode,
       course_id: data.courseId,
       semester_id: data.semesterId,
       lecturer_id: data.lecturerId,
-      room: data.room || 'Phòng A-301',
+      room: data.room || undefined,
+      weekday: data.weekday,
+      slot: data.slot,
     })
   },
 }
@@ -567,7 +615,7 @@ export const sessionService = {
       const [sessionsRes, classesRes, usersRes, recordsRes] = await Promise.all([
         httpClient.get<BackendSessionItem[]>('/api/v1/sessions').catch(() => []),
         classService.getClasses().catch(() => []),
-        adminUserService.getUsers().catch(() => []),
+        staffUsers(),
         httpClient.get<BackendAttendanceItem[]>('/api/v1/attendance').catch(() => []),
       ])
 
@@ -592,7 +640,7 @@ export const sessionService = {
       const [sessionsRes, classesRes, usersRes, recordsRes] = await Promise.all([
         httpClient.get<BackendSessionItem[]>(`/api/v1/sections/${sectionId}/sessions`).catch(() => []),
         classService.getClasses().catch(() => []),
-        adminUserService.getUsers().catch(() => []),
+        staffUsers(),
         httpClient.get<BackendAttendanceItem[]>('/api/v1/attendance').catch(() => []),
       ])
 
@@ -626,7 +674,7 @@ export const sessionService = {
 
     const [classesRes, usersRes] = await Promise.all([
       classService.getClasses().catch(() => []),
-      adminUserService.getUsers().catch(() => []),
+      staffUsers(),
     ])
     return mapBackendSessionToFrontend(created, classesRes, usersRes, [])
   },
@@ -651,7 +699,7 @@ export const sessionService = {
     )
     const [classesRes, usersRes] = await Promise.all([
       classService.getClasses().catch(() => []),
-      adminUserService.getUsers().catch(() => []),
+      staffUsers(),
     ])
     return mapBackendSessionToFrontend(updated, classesRes, usersRes, [])
   },
@@ -688,7 +736,7 @@ export const sessionService = {
     )
     const [classesRes, usersRes] = await Promise.all([
       classService.getClasses().catch(() => []),
-      adminUserService.getUsers().catch(() => []),
+      staffUsers(),
     ])
     return res.map((s) => mapBackendSessionToFrontend(s, classesRes, usersRes, []))
   },
@@ -699,7 +747,7 @@ export const sessionService = {
     )
     const [classesRes, usersRes] = await Promise.all([
       classService.getClasses().catch(() => []),
-      adminUserService.getUsers().catch(() => []),
+      staffUsers(),
     ])
     const sessionObj = mapBackendSessionToFrontend(opened, classesRes, usersRes, [])
     cachedActiveSession = sessionObj
@@ -735,6 +783,9 @@ export const sessionService = {
     const startLocal = new Date(`${localDateStr}T${data.startTime || '08:00'}:00`)
     const endLocal = new Date(`${localDateStr}T${data.endTime || '10:00'}:00`)
     const lateLocal = new Date(`${localDateStr}T${data.lateAfter || '08:15'}:00`)
+    // A session that runs past midnight (22:30 → 00:30) ends on the next day.
+    if (endLocal <= startLocal) endLocal.setDate(endLocal.getDate() + 1)
+    if (lateLocal < startLocal) lateLocal.setDate(lateLocal.getDate() + 1)
 
     const scheduledStart = startLocal.toISOString()
     const scheduledEnd = endLocal.toISOString()
@@ -812,7 +863,7 @@ export const attendanceService = {
       const endpoint = numSessionId ? `/api/v1/attendance?session_id=${numSessionId}` : '/api/v1/attendance'
       const [records, users, classes, sessions] = await Promise.all([
         httpClient.get<BackendAttendanceItem[]>(endpoint).catch(() => []),
-        adminUserService.getUsers().catch(() => []),
+        staffUsers(),
         classService.getClasses().catch(() => []),
         sessionService.getSessions().catch(() => []),
       ])
@@ -913,10 +964,24 @@ export const attendanceService = {
     })
   },
 
+  /** Object URL of the evidence photo (staff only, audited). Revoke it when done. */
+  getEvidenceObjectUrl: (logId: number): Promise<string> =>
+    requestObjectUrl(`/api/v1/attendance/${logId}/evidence`),
+
   rejectLog: async (logId: number): Promise<void> => {
     await httpClient.post(`/api/v1/attendance/${logId}/reject`, {
       note: 'Từ chối điểm danh',
     })
+  },
+
+  /** Lecturer marks a student by hand (camera failed, excused absence...). */
+  markManual: async (
+    sessionId: number,
+    studentId: number,
+    status?: 'PRESENT' | 'LATE' | 'ABSENT' | 'EXCUSED',
+    note?: string,
+  ): Promise<void> => {
+    await httpClient.post(`/api/v1/sessions/${sessionId}/attendance`, { student_id: studentId, status, note })
   },
 
   updateLogNote: async (logId: number, status: 'present' | 'late' | 'absent', note: string): Promise<void> => {
@@ -934,7 +999,7 @@ export const complaintService = {
     try {
       const [appeals, users, classes] = await Promise.all([
         httpClient.get<BackendAppealItem[]>('/api/v1/appeals').catch(() => []),
-        adminUserService.getUsers().catch(() => []),
+        staffUsers(),
         classService.getClasses().catch(() => []),
       ])
 
@@ -1003,14 +1068,15 @@ export const complaintService = {
   },
 
   createComplaint: async (data: {
+    /** AttendanceRecord id the appeal is about (not the session id). */
+    recordId: number
     sessionId: string
     className: string
     studentId: string
     studentName: string
     reason: string
   }): Promise<ComplaintRequest> => {
-    const recordId = parseInt(data.sessionId.replace(/\D/g, '')) || 1
-    const res = await httpClient.post<BackendAppealItem>(`/api/v1/attendance/${recordId}/appeals`, {
+    const res = await httpClient.post<BackendAppealItem>(`/api/v1/attendance/${data.recordId}/appeals`, {
       reason: data.reason,
     })
 
@@ -1045,6 +1111,88 @@ export const complaintService = {
 }
 
 // ─── 7. Audit Log Service ─────────────────────────────────────
+export interface ReviewItem {
+  id: number
+  session_id: number
+  session_title: string
+  session_start: string | null
+  session_status: string
+  section_id: number
+  section_code: string
+  course_name: string
+  student_id: number
+  student_code: string
+  student_name: string
+  status: string
+  check_in_at: string | null
+  confidence_score: number | null
+  liveness_score: number | null
+  has_evidence: boolean
+}
+
+export interface AlertStudent {
+  id: number
+  student_code: string
+  full_name: string
+  administrative_class: string | null
+  absent?: number
+  held?: number
+  absence_rate?: number
+  barred?: boolean
+}
+
+export interface SectionAlerts {
+  section_id: number
+  section_code: string
+  course_name: string
+  semester_code: string
+  student_count: number
+  held_sessions: number
+  at_risk: AlertStudent[]
+  no_face_profile: AlertStudent[]
+}
+
+/** Lecturer workspace (review queue across sessions, attendance alerts). */
+export const teachingService = {
+  getReviewQueue: (): Promise<ReviewItem[]> => httpClient.get<ReviewItem[]>('/api/v1/teaching/review-queue'),
+  getAlerts: (absenceLimit = 0.2): Promise<{ absence_limit: number; sections: SectionAlerts[] }> =>
+    httpClient.get(`/api/v1/teaching/alerts?absence_limit=${absenceLimit}`),
+  sendReminders: (sectionId: number, kind: 'ATTENDANCE' | 'FACE_REGISTRATION', studentIds: number[]): Promise<{ sent: number }> =>
+    httpClient.post(`/api/v1/teaching/sections/${sectionId}/reminders`, { kind, student_ids: studentIds }),
+  cancelSession: async (sessionId: number): Promise<void> => {
+    await httpClient.post(`/api/v1/sessions/${sessionId}/cancel`)
+  },
+}
+
+export interface ScannerDevice {
+  id: number
+  name: string
+  room: string
+  paired: boolean
+  online: boolean
+  last_seen_at: string | null
+  paired_at: string | null
+  battery_percent: number | null
+  user_agent: string | null
+  pairing_pending: boolean
+}
+
+export type ScannerDeviceWithCode = ScannerDevice & { pairing_code: string; pairing_expires_at: string }
+
+export const scannerService = {
+  list: (): Promise<ScannerDevice[]> => httpClient.get<ScannerDevice[]>('/api/v1/scanners'),
+  rooms: (): Promise<string[]> => httpClient.get<string[]>('/api/v1/scanners/rooms'),
+  create: (data: { name: string; room: string; exit_pin: string }): Promise<ScannerDeviceWithCode> =>
+    httpClient.post('/api/v1/scanners', data),
+  newPairingCode: (id: number): Promise<ScannerDeviceWithCode> => httpClient.post(`/api/v1/scanners/${id}/pairing-code`),
+  revoke: (id: number): Promise<ScannerDevice> => httpClient.post(`/api/v1/scanners/${id}/revoke`),
+  remove: async (id: number): Promise<void> => {
+    await httpClient.delete(`/api/v1/scanners/${id}`)
+  },
+  forSession: (sessionId: number): Promise<{ room: string | null; devices: ScannerDevice[] }> =>
+    httpClient.get(`/api/v1/scanners/for-session/${sessionId}`),
+}
+
 export const auditService = {
   getLogs: async (): Promise<AuditLog[]> => {
     try {
@@ -1136,11 +1284,18 @@ export const faceService = {
     face_count: number
     confidence: number
     faces: Array<{ bbox: number[]; confidence: number; landmarks: number[][] }>
+    unavailable?: boolean
+    busy?: boolean
   }> => {
     try {
       return await httpClient.post('/api/v1/face/detect-frame', { image_base64 })
-    } catch {
-      return { detected: false, face_count: 0, confidence: 0, faces: [] }
+    } catch (error) {
+      // "Busy" only means the previous frames are still queued on a slow server.
+      if (error instanceof ApiError && error.status === 503 && error.code === 'AI_BUSY') {
+        return { detected: false, face_count: 0, confidence: 0, faces: [], busy: true }
+      }
+      // Not "no face": the recognition server could not be reached.
+      return { detected: false, face_count: 0, confidence: 0, faces: [], unavailable: true }
     }
   },
 
@@ -1196,12 +1351,23 @@ export interface SectionOverview {
   course: { id: number; code: string; name: string }
   semester: { id: number; code: string; start_date: string; end_date: string }
   lecturer: { id: number; full_name: string | null }
+  weekday: number | null
+  slot: number | null
+  slot_label: string | null
+  slot_time: { start: string; end: string } | null
+  /** Sessions already held (closed); attendance rates are computed over these. */
+  held_sessions: number
   student_count: number
   classes: {
     code: string
     name: string | null
     student_count: number
-    students: { id: number; student_code: string; full_name: string }[]
+    students: {
+      id: number
+      student_code: string
+      full_name: string
+      attendance: { present: number; late: number; excused: number; absent: number; rate: number | null }
+    }[]
   }[]
   sessions: {
     id: number
@@ -1218,11 +1384,26 @@ export interface SectionOverview {
 export const sectionService = {
   getOverview: (sectionId: number) =>
     httpClient.get<SectionOverview>(`/api/v1/academic/sections/${sectionId}/overview`),
-  update: async (sectionId: number, data: { sectionCode?: string; room?: string; lecturerId?: number }): Promise<void> => {
+  update: async (sectionId: number, data: { sectionCode?: string; room?: string; lecturerId?: number; weekday?: number; slot?: number }): Promise<void> => {
     await httpClient.patch(`/api/v1/academic/sections/${sectionId}`, {
       section_code: data.sectionCode,
       room: data.room,
       lecturer_id: data.lecturerId,
+      weekday: data.weekday,
+      slot: data.slot,
     })
   },
+  /** The fixed weekly teaching slots (Ca sáng / chiều / tối). */
+  timeSlots: () => httpClient.get<TimeSlot[]>('/api/v1/academic/time-slots'),
 }
+
+export interface TimeSlot {
+  slot: number
+  name: string
+  start: string
+  end: string
+}
+
+/** 0 = Monday ... 6 = Sunday, as the backend numbers weekdays. */
+export const WEEKDAYS = ['Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'Chủ nhật']
+export const WEEKDAYS_SHORT = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN']

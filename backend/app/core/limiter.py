@@ -1,6 +1,5 @@
-import hashlib
-
 from fastapi import Request
+from jose import JWTError, jwt
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
@@ -8,10 +7,22 @@ from app.core.config import settings
 
 
 def user_key(request: Request) -> str:
-    """Per-credential bucket, so users behind one NAT/proxy do not share a limit."""
+    """Per-user bucket, so users behind one NAT/proxy do not share a limit.
+
+    Keyed by the verified JWT subject: refreshing the access token keeps the same
+    bucket. Missing or invalid tokens fall back to the client IP (they are rejected
+    by authentication anyway).
+    """
     authorization = request.headers.get("authorization", "")
-    if authorization:
-        return "auth:" + hashlib.sha256(authorization.encode()).hexdigest()[:32]
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() == "bearer" and token:
+        try:
+            payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+            subject = payload.get("sub")
+            if subject:
+                return f"user:{subject}"
+        except JWTError:
+            pass
     return get_remote_address(request)
 
 

@@ -1,5 +1,6 @@
 import {
   CalendarCheck,
+  Smartphone,
   CalendarDays,
   CalendarRange,
   LayoutDashboard,
@@ -11,9 +12,12 @@ import {
   Users,
   UsersRound,
   History,
+  Layers,
   MessageSquareWarning,
   X,
   LogOut,
+  ClipboardCheck,
+  AlertTriangle,
   type LucideIcon,
 } from 'lucide-react'
 import type { Role, View, User } from '../../types'
@@ -34,24 +38,35 @@ interface NavGroup {
 /**
  * Menus follow each role's part of the same process:
  * admin sets up the semester → lecturer runs the sessions → student attends.
+ *
+ * Admin: catalogs (no order, reused every semester) → the ordered semester
+ * setup (numbered steps, the same numbers as the dashboard checklist) → monitoring.
  */
 const NAV_BY_ROLE: Record<Role, NavGroup[]> = {
+  owner: [], // the system owner has its own console (pages/system/OwnerConsole)
   admin: [
     { title: 'Tổng quan', items: [{ view: 'Tổng quan', icon: LayoutDashboard }] },
     {
-      title: 'Thiết lập đào tạo',
+      title: 'Danh mục nền',
       items: [
-        { view: 'Học kỳ', icon: CalendarRange, step: 1 },
-        { view: 'Người dùng', icon: Users, step: 2 },
-        { view: 'Lớp học', label: 'Lớp hành chính', icon: UsersRound, step: 3 },
-        { view: 'Môn học', label: 'Môn học & ca học', icon: BookOpen, step: 4 },
-        { view: 'Lịch học', label: 'Lịch học toàn trường', icon: CalendarDays },
+        { view: 'Người dùng', icon: Users },
+        { view: 'Lớp học', label: 'Lớp hành chính', icon: UsersRound },
+        { view: 'Môn học', icon: BookOpen },
       ],
     },
     {
-      title: 'Vận hành',
+      title: 'Thiết lập học kỳ',
       items: [
+        { view: 'Học kỳ', icon: CalendarRange, step: 1 },
+        { view: 'Ca học', label: 'Ca học & lịch', icon: Layers, step: 2 },
+      ],
+    },
+    {
+      title: 'Theo dõi & vận hành',
+      items: [
+        { view: 'Lịch học', label: 'Lịch học toàn trường', icon: CalendarDays },
         { view: 'Điểm danh', icon: CalendarCheck },
+        { view: 'Thiết bị điểm danh', label: 'Máy quét phòng học', icon: Smartphone },
         { view: 'Khiếu nại', icon: MessageSquareWarning },
         { view: 'Báo cáo', icon: FileBarChart },
         { view: 'Nhật ký kiểm toán', icon: ScrollText },
@@ -64,7 +79,7 @@ const NAV_BY_ROLE: Record<Role, NavGroup[]> = {
       title: 'Giảng dạy',
       items: [
         { view: 'Lịch học', label: 'Lịch dạy', icon: CalendarDays },
-        { view: 'Môn học', label: 'Ca học của tôi', icon: BookOpen },
+        { view: 'Ca học', label: 'Ca học của tôi', icon: Layers },
         { view: 'Lớp học', label: 'Lớp hành chính', icon: UsersRound },
       ],
     },
@@ -72,6 +87,8 @@ const NAV_BY_ROLE: Record<Role, NavGroup[]> = {
       title: 'Điểm danh',
       items: [
         { view: 'Điểm danh', label: 'Phiên & lịch sử', icon: CalendarCheck },
+        { view: 'Duyệt điểm danh', icon: ClipboardCheck },
+        { view: 'Cảnh báo chuyên cần', icon: AlertTriangle },
         { view: 'Khiếu nại', icon: MessageSquareWarning },
         { view: 'Báo cáo', icon: FileBarChart },
       ],
@@ -100,12 +117,14 @@ const AVATAR_ROLE_CLS: Record<Role, string> = {
   student: 'bg-[#fbe8e2] text-[#c96d58]',
   teacher: 'bg-[#e0f5f1] text-[#138d81]',
   admin: 'bg-[#fff2dc] text-[#cc8b30]',
+  owner: 'bg-indigo-100 text-indigo-700',
 }
 
 const ROLE_HINT: Record<Role, string> = {
-  admin: 'Thiết lập học kỳ, môn, ca học và phân công giảng viên.',
+  admin: 'Chuẩn bị danh mục một lần, sau đó mỗi học kỳ chỉ cần tạo học kỳ và mở ca học.',
   teacher: 'Lập lịch buổi học, mở điểm danh và duyệt kết quả.',
   student: 'Đăng ký khuôn mặt, xem lịch và đứng trước camera lớp để điểm danh.',
+  owner: 'Quản lý tài khoản Quản trị viên.',
 }
 
 interface SidebarProps {
@@ -138,7 +157,9 @@ export function Sidebar({
   // The live attendance page belongs to the attendance menu entry.
   const highlighted: View = activeView === 'Chi tiết phiên điểm danh' || activeView === 'Lịch sử điểm danh'
     ? (role === 'student' ? 'Lịch sử điểm danh' : 'Điểm danh')
-    : activeView === 'Danh sách sinh viên lớp' ? 'Lớp học' : activeView
+    : activeView === 'Danh sách sinh viên lớp' ? 'Lớp học'
+    // Lecturers reach a ca học through old /subjects links too; it is still "their ca học".
+    : activeView === 'Môn học' && role === 'teacher' ? 'Ca học' : activeView
 
   return (
     <>

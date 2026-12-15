@@ -22,6 +22,8 @@ import {
 } from 'lucide-react'
 import type { Role, User } from '../../types'
 import { faceService } from '../../services/api'
+import { ApiError } from '../../services/httpClient'
+import { dominantFace } from '../../lib/faceDetector'
 import { WebcamCapture, type WebcamCaptureHandle } from '../../components/attendance/WebcamCapture'
 import { useToast } from '../../components/common/Toast'
 import { ConfirmModal } from '../../components/common/ConfirmModal'
@@ -85,6 +87,51 @@ interface ProfileInfo {
   activated_at?: string
 }
 
+const EMPTY_SLOTS: (string | null)[] = [null, null, null, null, null]
+// Pose thresholds, relative to the CENTER sample (see the pose check below).
+// Measured with BlazeFace: straight ≈ ±0.05 noise, a clear 15-20° turn ≈ 0.3.
+const YAW_TURN = 0.12
+const YAW_STRAIGHT = 0.1
+const YAW_STRAIGHT_ABSOLUTE = 0.18
+const PITCH_TURN = 0.04
+// A step that is not reached within this time is captured anyway once the face
+// is steady: the server only needs 3 good samples, poses just add variety.
+const STEP_FALLBACK_MS = 5000
+const STEADY_SPREAD = 0.12
+const MIN_FACE_CONFIDENCE = 0.5
+// Local detector misses longer than this switch the pose check to the server detector.
+const LOCAL_GRACE_MS = 2000
+const SERVER_CHECK_MS = 1000
+const SMOOTH_FRAMES = 3
+const HOLD_CHECKS = 3
+const POSE_CHECK_MS = 220
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b)
+  const middle = Math.floor(sorted.length / 2)
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
+}
+
+interface RejectedSample {
+  index: number
+  reason: string
+}
+
+/** Per-sample rejections the backend returns as `error: [{index, reason}]` (FACE_SAMPLES_REJECTED). */
+function rejectedSamples(err: unknown): RejectedSample[] {
+  if (!(err instanceof ApiError) || err.code !== 'FACE_SAMPLES_REJECTED' || !err.detail) return []
+  try {
+    const body = JSON.parse(err.detail) as { error?: unknown }
+    if (!Array.isArray(body.error)) return []
+    return body.error.filter(
+      (item): item is RejectedSample =>
+        typeof item?.index === 'number' && item.index >= 0 && item.index < EMPTY_SLOTS.length && typeof item?.reason === 'string',
+    )
+  } catch {
+    return []
+  }
+}
+
 function playCaptureChime() {
   try {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
@@ -146,8 +193,13 @@ export function FaceRegistrationView({
   const [loadingProfile, setLoadingProfile] = useState(true)
 
   // Registration Flow State
-  const [samples, setSamples] = useState<string[]>([])
-  const [currentStepIndex, setCurrentStepIndex] = useState(0)
+  // One slot per guidance step; after a failed submit only rejected slots are emptied.
+  const [slots, setSlots] = useState<(string | null)[]>(EMPTY_SLOTS)
+  const slotsRef = useRef<(string | null)[]>(EMPTY_SLOTS)
+  const [rejections, setRejections] = useState<Record<number, string>>({})
+  const capturedCount = slots.filter(Boolean).length
+  const nextEmpty = slots.findIndex((slot) => !slot)
+  const currentStepIndex = nextEmpty === -1 ? REGISTRATION_STEPS.length - 1 : nextEmpty
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [flashScreen, setFlashScreen] = useState(false)
 
@@ -156,7 +208,13 @@ export function FaceRegistrationView({
   const [faceInPosition, setFaceInPosition] = useState(false)
   const [isCapturingNow, setIsCapturingNow] = useState(false)
   const baselineRef = useRef<{ yaw: number; pitch: number } | null>(null)
-  const firstTurnSignRef = useRef<number | null>(null)
+  const [poseHint, setPoseHint] = useState<string | null>(null)
+  const recentPoseRef = useRef<{ yaw: number; pitch: number }[]>([])
+  const holdRef = useRef<{ yaw: number; pitch: number }[]>([])
+  const lastServerCheckRef = useRef(0)
+  const serverCheckInFlightRef = useRef(false)
+  const lastLocalFaceAtRef = useRef(0)
+  const stepClockRef = useRef({ index: -1, at: 0 })
   const captureLockRef = useRef(false)
   // Explicit biometric consent (Decree 13/2023/ND-CP) before any sample is taken.
   const [consentGiven, setConsentGiven] = useState(false)
@@ -189,25 +247,45 @@ export function FaceRegistrationView({
   }, [loadRealProfile])
 
   // Finalize Registration (Send 5 samples to backend)
-  const finalizeRegistration = async (capturedSamples: string[]) => {
+  const updateSlots = useCallback((next: (string | null)[]) => {
+    slotsRef.current = next
+    setSlots(next)
+  }, [])
+
+  const finalizeRegistration = useCallback(async (capturedSamples: string[]) => {
     setIsSubmitting(true)
     try {
       await faceService.registerFaceSamples(currentUser.id, capturedSamples)
       playSuccessChime()
+      setRejections({})
       setRegistered(true)
       showToast('Đăng ký sinh trắc học thành công! Đặc trưng khuôn mặt đã được lưu trữ an toàn.', 'success')
       await loadRealProfile()
       onRegistrationComplete?.()
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : 'Lỗi trích xuất đặc trưng khuôn mặt'
-      showToast(`Đăng ký thất bại: ${errMsg}`, 'error')
-      // Reset for retry
-      setSamples([])
-      setCurrentStepIndex(0)
+      const rejected = rejectedSamples(err)
+      if (rejected.length > 0 && rejected.length < capturedSamples.length) {
+        // Keep the good samples; only the rejected steps are captured again.
+        const next = [...slotsRef.current]
+        const reasons: Record<number, string> = {}
+        for (const item of rejected) {
+          next[item.index] = null
+          reasons[item.index] = item.reason
+        }
+        setRejections(reasons)
+        updateSlots(next)
+        showToast(`${errMsg} Chụp lại: ${rejected.map((item) => `mẫu ${item.index + 1}`).join(', ')}.`, 'error')
+      } else {
+        setRejections(Object.fromEntries(rejected.map((item) => [item.index, item.reason])))
+        updateSlots(EMPTY_SLOTS)
+        baselineRef.current = null
+        showToast(`Đăng ký thất bại: ${errMsg}`, 'error')
+      }
     } finally {
       setIsSubmitting(false)
     }
-  }
+  }, [currentUser.id, loadRealProfile, onRegistrationComplete, showToast, updateSlots])
 
   // Called only after the AI service has verified the current guidance step.
   const captureVerifiedSnapshot = useCallback(() => {
@@ -220,42 +298,80 @@ export function FaceRegistrationView({
     setFlashScreen(true)
     setTimeout(() => setFlashScreen(false), 140)
 
-    setSamples((prev) => {
-      const updated = [...prev, frame]
-      if (updated.length >= 5) {
-        void finalizeRegistration(updated)
-      } else {
-        setCurrentStepIndex(updated.length)
-      }
-      return updated
+    const current = slotsRef.current
+    const index = current.findIndex((slot) => !slot)
+    if (index === -1) return
+    const updated = [...current]
+    updated[index] = frame
+    updateSlots(updated)
+    setRejections((prev) => {
+      if (!(index in prev)) return prev
+      const rest = { ...prev }
+      delete rest[index]
+      return rest
     })
-  }, [isCapturingNow, isSubmitting])
+    if (updated.every(Boolean)) void finalizeRegistration(updated as string[])
+  }, [isCapturingNow, isSubmitting, updateSlots, finalizeRegistration])
 
-  // The AI detector validates a real frame before capture. This deliberately
-  // replaces browser-only face/luminance heuristics and captures immediately.
+  // Pose guidance: a sample is captured only once the requested pose is held.
   useEffect(() => {
-    if (registered || isSubmitting || samples.length >= 5 || !consentGiven) {
+    if (registered || isSubmitting || capturedCount >= 5 || !consentGiven) {
       setFaceInPosition(false)
       return
     }
     let cancelled = false
+    // Give the local detector a grace period before falling back to the server.
+    if (!lastLocalFaceAtRef.current) lastLocalFaceAtRef.current = Date.now()
+    const resetPose = () => {
+      recentPoseRef.current = []
+      holdRef.current = []
+    }
     const checkPosition = async () => {
       if (captureLockRef.current || !webcamRef.current?.isCameraActive()) return
       const webcam = webcamRef.current
       const video = webcam.getVideoElement()
       if (!video || video.videoWidth === 0 || video.videoHeight === 0) return
       // Pose guidance runs in the browser (MediaPipe); the server detector is
-      // only a fallback for browsers where the WASM detector cannot load.
+      // only a (throttled) fallback for browsers where the WASM detector cannot load.
+      const now = Date.now()
       let result = webcam.hasLocalDetector() ? webcam.getLatestDetection() : null
-      if (!result) {
-        if (webcam.hasLocalDetector()) return
+      const localFace = result ? dominantFace(result) : null
+      if (localFace && localFace.confidence >= MIN_FACE_CONFIDENCE && localFace.landmarks.length === 5) {
+        lastLocalFaceAtRef.current = now
+      } else if (webcam.hasLocalDetector() && result && now - lastLocalFaceAtRef.current < LOCAL_GRACE_MS) {
+        // Short local miss (blink, motion): wait for the next local frame.
+        return
+      } else {
+        // No local detector, or it has not seen a usable face for a while (dim
+        // light, glasses, low-end webcam): ask the server detector (InsightFace).
+        // One frame at a time: a slow server (small CPU) would otherwise queue
+        // frames until it answers "busy" for all of them.
+        if (serverCheckInFlightRef.current || now - lastServerCheckRef.current < SERVER_CHECK_MS) return
         const frame = webcam.captureSnapshot(false)
         if (!frame) return
-        result = await faceService.detectFrame(frame)
+        serverCheckInFlightRef.current = true
+        try {
+          result = await faceService.detectFrame(frame)
+        } finally {
+          serverCheckInFlightRef.current = false
+          lastServerCheckRef.current = Date.now()
+        }
+        if ('busy' in result && result.busy) return
       }
-      const face = result.face_count === 1 ? result.faces[0] : undefined
-      if (!face || face.confidence < 0.7 || face.bbox.length !== 4 || cancelled) {
-        if (!cancelled) setFaceInPosition(false)
+      if (cancelled || !result) return
+      const face = dominantFace(result)
+      if (!face || face.confidence < MIN_FACE_CONFIDENCE || face.bbox.length !== 4) {
+        resetPose()
+        setFaceInPosition(false)
+        setPoseHint(
+          'unavailable' in result && result.unavailable
+            ? 'Máy chủ nhận diện khuôn mặt chưa sẵn sàng — thử lại sau ít phút hoặc báo quản trị viên'
+            : result.face_count > 1 && !face
+            ? 'Chỉ một người trong khung hình'
+            : face
+              ? `Mặt chưa rõ (${Math.round(face.confidence * 100)}%) — thêm ánh sáng, lại gần camera`
+              : 'Không thấy khuôn mặt — nhìn vào camera, đủ ánh sáng',
+        )
         return
       }
       const [left, top, right, bottom] = face.bbox
@@ -263,10 +379,12 @@ export function FaceRegistrationView({
       const width = video.videoWidth
       const height = video.videoHeight
       const step = REGISTRATION_STEPS[currentStepIndex]
-      const centered = Math.abs(center.x - width / 2) <= width * 0.16 && Math.abs(center.y - height / 2) <= height * 0.18
+      const centered = Math.abs(center.x - width / 2) <= width * 0.25 && Math.abs(center.y - height / 2) <= height * 0.28
       const landmarks = face.landmarks
       if (landmarks.length !== 5 || landmarks.some((point) => point.length !== 2)) {
+        resetPose()
         setFaceInPosition(false)
+        setPoseHint('Không xác định được mắt/mũi — nhìn thẳng vào camera')
         return
       }
       const [leftEye, rightEye, nose, leftMouth, rightMouth] = landmarks
@@ -275,45 +393,95 @@ export function FaceRegistrationView({
       const eyeDistance = Math.abs(rightEye[0] - leftEye[0])
       const mouthMidY = (leftMouth[1] + rightMouth[1]) / 2
       const faceHeight = Math.max(mouthMidY - eyeMidY, 1)
-      // Nose-to-eye offset is a robust yaw proxy for InsightFace's five
-      // landmarks. It changes when the person turns, even while centered.
-      const yaw = (nose[0] - eyeMidX) / Math.max(eyeDistance, 1)
-      const pitch = (nose[1] - eyeMidY) / faceHeight
+      // Nose-to-eye offset is the yaw proxy (≈0 when looking straight, ±0.3-0.5
+      // for a clear turn); nose height between eyes and mouth is the pitch proxy.
+      // Both are smoothed with the median of the last frames: one noisy
+      // detection must neither trigger a capture nor become the baseline.
+      const recent = [...recentPoseRef.current, {
+        yaw: (nose[0] - eyeMidX) / Math.max(eyeDistance, 1),
+        pitch: (nose[1] - eyeMidY) / faceHeight,
+      }].slice(-SMOOTH_FRAMES)
+      recentPoseRef.current = recent
+      const yaw = median(recent.map((pose) => pose.yaw))
+      const pitch = median(recent.map((pose) => pose.pitch))
       const baseline = baselineRef.current
-      const yawDelta = baseline ? yaw - baseline.yaw : 0
+      const yawDelta = yaw - (baseline?.yaw ?? 0)
       const pitchDelta = baseline ? pitch - baseline.pitch : 0
-      const yawTurned = Math.abs(yawDelta) >= 0.055
-      const matches = step.direction === 'CENTER' || step.direction === 'SMILE'
-        ? centered && (!baseline || Math.abs(yawDelta) < 0.055)
-        : step.direction === 'LEFT'
-          ? yawTurned
-          : step.direction === 'RIGHT'
-            ? Boolean(firstTurnSignRef.current && yawDelta * firstTurnSignRef.current <= -0.055)
-            : Boolean(baseline && Math.abs(pitchDelta) >= 0.045)
+      // Landmarks are in raw (unmirrored) camera pixels. The camera faces the
+      // student, so turning to the student's own LEFT (= screen left in the
+      // mirrored preview) moves the nose towards +x; RIGHT moves it towards -x.
+      // Raising the chin moves the nose up towards the eyes: pitch decreases.
+      const turnedLeft = yawDelta >= YAW_TURN
+      const turnedRight = yawDelta <= -YAW_TURN
+      let matches: boolean
+      let hint: string | null = null
+      if (step.direction === 'CENTER' || step.direction === 'SMILE') {
+        const straight = Math.abs(yawDelta) < (baseline ? YAW_STRAIGHT : YAW_STRAIGHT_ABSOLUTE)
+        matches = centered && straight
+        if (!centered) hint = 'Đưa khuôn mặt vào giữa khung'
+        else if (!straight) hint = 'Nhìn thẳng vào camera'
+      } else if (!baseline) {
+        matches = false
+      } else if (step.direction === 'LEFT') {
+        matches = turnedLeft
+        if (turnedRight) hint = 'Bạn đang quay sang PHẢI — hãy quay sang TRÁI'
+        else if (!matches) hint = 'Quay đầu sang TRÁI thêm một chút'
+      } else if (step.direction === 'RIGHT') {
+        matches = turnedRight
+        if (turnedLeft) hint = 'Bạn đang quay sang TRÁI — hãy quay sang PHẢI'
+        else if (!matches) hint = 'Quay đầu sang PHẢI thêm một chút'
+      } else {
+        matches = pitchDelta <= -PITCH_TURN && Math.abs(yawDelta) < YAW_TURN
+        if (pitchDelta >= PITCH_TURN) hint = 'Bạn đang cúi xuống — hãy NGƯỚC cằm lên'
+        else if (Math.abs(yawDelta) >= YAW_TURN) hint = 'Giữ mặt nhìn thẳng, chỉ ngước cằm lên'
+        else if (!matches) hint = 'Ngước cằm lên thêm một chút'
+      }
       if (cancelled) return
+      // Never get stuck on a pose this camera or person cannot reach.
+      // Kept in a ref: this effect may restart (parent re-renders) within one step.
+      if (stepClockRef.current.index !== currentStepIndex) stepClockRef.current = { index: currentStepIndex, at: Date.now() }
+      const elapsed = Date.now() - stepClockRef.current.at
+      const spread = (values: number[]) => Math.max(...values) - Math.min(...values)
+      const steady = recent.length >= SMOOTH_FRAMES
+        && spread(recent.map((pose) => pose.yaw)) < STEADY_SPREAD
+        && spread(recent.map((pose) => pose.pitch)) < STEADY_SPREAD
+      if (!matches && elapsed >= STEP_FALLBACK_MS && steady && centered) {
+        matches = true
+      } else if (!matches && elapsed >= STEP_FALLBACK_MS - 2500) {
+        const seconds = Math.max(1, Math.ceil((STEP_FALLBACK_MS - elapsed) / 1000))
+        hint = `${hint ?? 'Nhìn vào camera'} · hoặc giữ yên, tự chụp sau ${seconds}s`
+      }
+      // Capture only after the pose is held for a moment: avoids blurred frames
+      // taken mid-movement, which the server then rejects.
+      holdRef.current = matches ? [...holdRef.current, { yaw, pitch }] : []
+      const held = holdRef.current.length >= HOLD_CHECKS
       setFaceInPosition(matches)
-      if (!matches || captureLockRef.current) return
+      setPoseHint(matches && !held ? 'Giữ yên…' : hint)
+      if (!held || captureLockRef.current) return
       captureLockRef.current = true
       setIsCapturingNow(true)
       if (step.direction === 'CENTER' && !baselineRef.current) {
-        baselineRef.current = { yaw, pitch }
+        const hold = holdRef.current
+        baselineRef.current = {
+          yaw: hold.reduce((sum, pose) => sum + pose.yaw, 0) / hold.length,
+          pitch: hold.reduce((sum, pose) => sum + pose.pitch, 0) / hold.length,
+        }
       }
-      if (step.direction === 'LEFT') firstTurnSignRef.current = Math.sign(yawDelta) || 1
+      resetPose()
+      stepClockRef.current = { index: -1, at: 0 }
       captureVerifiedSnapshot()
       window.setTimeout(() => {
         captureLockRef.current = false
         setIsCapturingNow(false)
       }, 700)
     }
-    // Local checks are free, so poll faster; the server fallback keeps 850ms.
-    const intervalMs = webcamRef.current?.hasLocalDetector() ? 300 : 850
-    const interval = window.setInterval(() => { void checkPosition() }, intervalMs)
+    const interval = window.setInterval(() => { void checkPosition() }, POSE_CHECK_MS)
     void checkPosition()
     return () => {
       cancelled = true
       window.clearInterval(interval)
     }
-  }, [registered, isSubmitting, samples.length, currentStepIndex, captureVerifiedSnapshot, consentGiven])
+  }, [registered, isSubmitting, capturedCount, currentStepIndex, captureVerifiedSnapshot, consentGiven])
 
   const handleErase = async () => {
     setShowEraseModal(false)
@@ -334,12 +502,12 @@ export function FaceRegistrationView({
   }
 
   const handleReset = () => {
-    setSamples([])
-    setCurrentStepIndex(0)
+    updateSlots(EMPTY_SLOTS)
+    setRejections({})
     setRegistered(false)
     setFaceInPosition(false)
     baselineRef.current = null
-    firstTurnSignRef.current = null
+    setPoseHint(null)
   }
 
   const currentStep = REGISTRATION_STEPS[currentStepIndex] || REGISTRATION_STEPS[0]
@@ -484,30 +652,21 @@ export function FaceRegistrationView({
                           : '0 0 0 9999px rgba(0,0,0,0.5)',
                       }}
                     >
-                      {/* Reserved center overlay area */}
-                      {false && (
-                        <div className="flex flex-col items-center justify-center">
-                          <span className="text-5xl font-black text-white drop-shadow-[0_4px_12px_rgba(0,0,0,0.8)] animate-ping">
-                            {''}
-                          </span>
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300 mt-2 bg-slate-900/80 px-2 py-0.5 rounded-md">
-                            Giữ nguyên góc mặt
-                          </span>
-                        </div>
-                      )}
-
-                      {/* Not in position guidance */}
-                      {!faceInPosition && (
+                      {/* Guidance: where to move, or "hold still" while the pose is confirmed */}
+                      {(!faceInPosition || poseHint) && (
                         <div className="flex flex-col items-center justify-center text-center px-4">
                           <ScanFace size={32} className="text-teal-300/80 animate-pulse mb-1" />
-                          <span className="text-[11px] font-semibold text-slate-200 drop-shadow">
-                            Đưa khuôn mặt vào khung
+                          <span
+                            data-testid="pose-hint"
+                            className={cn('text-[11px] font-semibold drop-shadow', poseHint?.includes('—') ? 'text-amber-300' : faceInPosition ? 'text-emerald-300' : 'text-slate-200')}
+                          >
+                            {poseHint ?? 'Đưa khuôn mặt vào khung'}
                           </span>
                         </div>
                       )}
 
                       {/* CENTER STEP RETICLE */}
-                      {currentStep.direction === 'CENTER' && faceInPosition && (
+                      {currentStep.direction === 'CENTER' && faceInPosition && !poseHint && (
                         <div className="flex flex-col items-center justify-center">
                           <Target size={36} className="text-emerald-400 animate-spin" />
                           <span className="text-[10px] font-bold text-emerald-300 mt-1 uppercase">
@@ -581,7 +740,7 @@ export function FaceRegistrationView({
                           key={idx}
                           className={cn(
                             'w-2 h-2 rounded-full transition-all duration-300',
-                            idx < samples.length
+                            slots[idx]
                               ? 'bg-emerald-400 w-3'
                               : idx === currentStepIndex
                               ? 'bg-teal-400 ring-2 ring-teal-400/50 scale-125'
@@ -601,30 +760,35 @@ export function FaceRegistrationView({
             <div className="mt-5 w-full max-w-md space-y-4">
               <div className="flex justify-between items-center text-xs">
                 <span className="text-slate-500 font-medium">Tiến độ thu thập sinh trắc học</span>
-                <span className="font-bold text-teal-700">{samples.length} / 5 mẫu</span>
+                <span className="font-bold text-teal-700">{capturedCount} / 5 mẫu</span>
               </div>
 
               {/* Progress Bar */}
               <div className="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">
                 <div
                   className="bg-teal-600 h-full rounded-full transition-all duration-500"
-                  style={{ width: `${(samples.length / 5) * 100}%` }}
+                  style={{ width: `${(capturedCount / 5) * 100}%` }}
                 />
               </div>
 
               {/* Sample Slots */}
               <div className="grid grid-cols-5 gap-2 pt-1">
                 {[0, 1, 2, 3, 4].map((idx) => {
-                  const hasSample = idx < samples.length
+                  const hasSample = Boolean(slots[idx])
                   const isCurrent = idx === currentStepIndex && !registered
+                  const rejectedReason = rejections[idx]
                   const stepObj = REGISTRATION_STEPS[idx]
                   return (
                     <div
                       key={idx}
+                      title={rejectedReason ? `Mẫu ${idx + 1} bị từ chối: ${rejectedReason}` : undefined}
+                      data-testid={`face-slot-${idx}`}
                       className={cn(
                         'aspect-square rounded-xl border flex flex-col items-center justify-center text-center p-1 transition-all',
                         hasSample
                           ? 'bg-teal-50 border-teal-300 text-teal-700 shadow-xs'
+                          : rejectedReason
+                          ? 'bg-rose-50 border-rose-400 text-rose-700 ring-2 ring-rose-400/20'
                           : isCurrent
                           ? 'bg-white border-teal-500 ring-2 ring-teal-500/20 text-teal-600 font-bold'
                           : 'bg-slate-50 border-slate-200 text-slate-400 text-[11px]'
@@ -635,7 +799,9 @@ export function FaceRegistrationView({
                       ) : (
                         <div className="flex flex-col items-center gap-0.5">
                           <span className="text-[10px] font-bold">Mẫu {idx + 1}</span>
-                          <span className="text-[9px] text-slate-400 line-clamp-1">{stepObj.direction}</span>
+                          <span className={cn('text-[9px] line-clamp-1', rejectedReason ? 'text-rose-600 font-bold' : 'text-slate-400')}>
+                            {rejectedReason ? 'Chụp lại' : stepObj.direction}
+                          </span>
                         </div>
                       )}
                     </div>
@@ -767,7 +933,7 @@ export function FaceRegistrationView({
                   {
                     step: '4',
                     title: 'Mã hóa tự động lên hệ thống AI',
-                    desc: 'Sau đủ 5 mẫu ảnh, dữ liệu sẽ tự động gửi và tạo hồ sơ ArcFace.',
+                    desc: 'Sau đủ 5 mẫu ảnh, hệ thống tự động lưu hồ sơ khuôn mặt của bạn.',
                   },
                 ].map((item) => (
                   <div key={item.step} className="p-2.5 rounded-lg border border-slate-100 bg-slate-50/60 flex items-start gap-3">
@@ -812,7 +978,7 @@ export function FaceRegistrationView({
                 {loadingProfile
                   ? 'Vui lòng đợi giây lát...'
                   : registered
-                  ? 'Khuôn mặt đã được lưu trữ trong cơ sở dữ liệu MySQL và vector InsightFace 512-D.'
+                  ? 'Khuôn mặt của bạn đã được lưu an toàn. Từ giờ bạn có thể điểm danh bằng khuôn mặt.'
                   : 'Hãy làm theo hướng dẫn các mũi tên trực tiếp trên màn hình camera để hoàn tất 5 góc mặt.'}
               </p>
             </div>

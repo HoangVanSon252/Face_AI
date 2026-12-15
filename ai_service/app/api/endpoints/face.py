@@ -4,6 +4,7 @@ from app.engine.detector import decode_base64_image
 from app.engine.liveness import check_liveness, models_configured
 from app.engine.recognizer import detect_faces, estimate_quality
 from app.schemas.face import (
+    AnalyzeRequest,
     AnalyzeResponse,
     DetectResponse,
     EmbeddingResponse,
@@ -22,6 +23,25 @@ def _single_face(image, detail: str):
     if len(faces) > 1:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail)
     return faces[0]
+
+
+# The nearest face must be this much larger (area) than the next one to be picked.
+DOMINANT_FACE_AREA_RATIO = 1.8
+
+
+def _area(face) -> float:
+    x1, y1, x2, y2 = face.bbox
+    return max(0.0, float(x2 - x1)) * max(0.0, float(y2 - y1))
+
+
+def _dominant_face(image, detail: str):
+    faces = detect_faces(image)
+    if len(faces) == 0:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="No face detected")
+    ranked = sorted(faces, key=_area, reverse=True)
+    if len(ranked) > 1 and _area(ranked[0]) < DOMINANT_FACE_AREA_RATIO * _area(ranked[1]):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail)
+    return ranked[0]
 
 
 def _embedding(face) -> list[float]:
@@ -71,10 +91,11 @@ def detect(request: ImageRequest) -> DetectResponse:
 
 
 @router.post("/analyze", response_model=AnalyzeResponse)
-def analyze(request: ImageRequest) -> AnalyzeResponse:
+def analyze(request: AnalyzeRequest) -> AnalyzeResponse:
     """Decode and detect once, then return both embedding and liveness for the face."""
     image = decode_base64_image(request.image_base64)
-    face = _single_face(image, "Exactly one face must be present in the image")
+    pick = _dominant_face if request.select_largest else _single_face
+    face = pick(image, "Exactly one face must be present in the image")
     embedding = _embedding(face)
     return AnalyzeResponse(
         embedding=embedding,

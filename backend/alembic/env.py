@@ -48,6 +48,8 @@ def run_migrations_online() -> None:
         configuration,
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        # Same TLS settings as the app: managed MySQL/TiDB refuses plain connections.
+        connect_args=settings.mysql_connect_args,
     )
 
     with connectable.connect() as connection:

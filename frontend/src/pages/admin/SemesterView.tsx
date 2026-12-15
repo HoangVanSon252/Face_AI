@@ -45,10 +45,10 @@ function progress(semester: Semester): number {
 }
 
 interface Props {
-  onGoToSubjects: () => void
+  onGoToSections: () => void
 }
 
-export function SemesterView({ onGoToSubjects }: Props) {
+export function SemesterView({ onGoToSections }: Props) {
   const { showToast } = useToast()
   const [semesters, setSemesters] = useState<Semester[]>([])
   const [sectionCount, setSectionCount] = useState<Record<number, number>>({})
@@ -144,10 +144,10 @@ export function SemesterView({ onGoToSubjects }: Props) {
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <span className="rounded-md bg-teal-50 px-2 py-1 text-[11px] font-bold text-teal-700">BƯỚC 1 · THIẾT LẬP ĐÀO TẠO</span>
+          <span className="rounded-md bg-teal-50 px-2 py-1 text-[11px] font-bold text-teal-700">BƯỚC 1 · THIẾT LẬP HỌC KỲ</span>
           <h2 className="mt-3 text-2xl font-bold text-slate-900">Học kỳ</h2>
           <p className="mt-1 text-sm text-slate-500">
-            Mỗi ca học thuộc một học kỳ. Lịch cả kỳ được sinh trong khoảng ngày của học kỳ.
+            Mỗi ca học thuộc một học kỳ. Chọn một học kỳ làm "hiện tại", sau đó sang bước 2 để mở ca học.
           </p>
         </div>
         <button
@@ -164,11 +164,11 @@ export function SemesterView({ onGoToSubjects }: Props) {
             <div className="grid h-10 w-10 place-items-center rounded-xl bg-teal-700 text-white"><CheckCircle2 size={20} /></div>
             <div>
               <p className="text-sm font-bold text-slate-800">Học kỳ hiện tại: {active.code} · {active.name}</p>
-              <p className="text-xs text-slate-500">{sectionCount[active.id] || 0} ca học · bước tiếp theo là tạo môn học và ca học</p>
+              <p className="text-xs text-slate-500">{sectionCount[active.id] || 0} ca học · bước tiếp theo: mở ca học, thêm lớp và lập lịch</p>
             </div>
           </div>
-          <button onClick={onGoToSubjects} className="inline-flex items-center gap-1 text-sm font-semibold text-teal-700 hover:gap-2 transition-all">
-            Tới Môn học & ca học <ArrowRight size={15} />
+          <button onClick={onGoToSections} className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-sm font-semibold text-white shadow-sm transition-all hover:gap-2 hover:bg-teal-800">
+            Bước 2: Mở ca học <ArrowRight size={15} />
           </button>
         </div>
       )}

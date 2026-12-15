@@ -32,6 +32,8 @@ const OVERLAY_COLORS: Record<FaceOverlayStatus['tone'], string> = {
   danger: '#f43f5e', // rose: spoof suspected / low light
 }
 const DETECTION_INTERVAL_MS = 120
+// Upload at least one frame this often even when the local detector sees no face.
+const GATE_FALLBACK_MS = 2500
 // Frames sent to the server are downscaled to this width and JPEG-compressed.
 const MAX_UPLOAD_WIDTH = 640
 const UPLOAD_JPEG_QUALITY = 0.8
@@ -56,6 +58,8 @@ export interface WebcamCaptureProps {
   /** Draw live bounding boxes over the video. */
   showFaceBoxes?: boolean
   faceOverlay?: FaceOverlayStatus | null
+  /** Fill the parent box (full-screen kiosk) instead of a rounded 4:3 card. */
+  fill?: boolean
 }
 
 export const WebcamCapture = forwardRef<WebcamCaptureHandle, WebcamCaptureProps>(
@@ -76,6 +80,7 @@ export const WebcamCapture = forwardRef<WebcamCaptureHandle, WebcamCaptureProps>
       overlayText = 'Camera HD · Khung quét khuôn mặt',
       children,
       gateWithFaceDetector = false,
+      fill = false,
       showFaceBoxes = false,
       faceOverlay = null,
     },
@@ -113,7 +118,7 @@ export const WebcamCapture = forwardRef<WebcamCaptureHandle, WebcamCaptureProps>
         console.warn('Webcam not available or permission denied:', err)
         setHasPermissionError(true)
         setCameraActive(false)
-        onCameraError?.('Webcam access was denied or is unavailable.')
+        onCameraError?.('Không mở được camera. Hãy cho phép trình duyệt dùng camera rồi thử lại.')
       }
     }
 
@@ -151,7 +156,7 @@ export const WebcamCapture = forwardRef<WebcamCaptureHandle, WebcamCaptureProps>
           return dataUrl
         }
       }
-      onCameraError?.('Webcam is not ready for capture.')
+      onCameraError?.('Camera chưa sẵn sàng. Vui lòng đợi một chút rồi thử lại.')
       return undefined
     }
 
@@ -180,6 +185,10 @@ export const WebcamCapture = forwardRef<WebcamCaptureHandle, WebcamCaptureProps>
         ctx.lineWidth = lineWidth
         ctx.strokeStyle = color
         ctx.font = `600 ${fontSize}px system-ui, sans-serif`
+        // object-cover crops the frame to the box; keep labels inside the visible part.
+        const scale = Math.max(canvas.clientWidth / canvas.width, canvas.clientHeight / canvas.height) || 1
+        const visibleWidth = Math.min(canvas.width, canvas.clientWidth / scale)
+        const visibleLeft = (canvas.width - visibleWidth) / 2
         detection.faces.forEach((face) => {
           const [left, top, right, bottom] = face.bbox
           // The preview is mirrored with CSS; mirror the box coordinates instead
@@ -191,14 +200,19 @@ export const WebcamCapture = forwardRef<WebcamCaptureHandle, WebcamCaptureProps>
           ctx.stroke()
           if (status?.label && detection.face_count === 1) {
             const padding = lineWidth * 2
+            // Shrink a label wider than the visible part of the frame.
+            const fullWidth = ctx.measureText(status.label).width
+            const labelFont = Math.min(fontSize, fontSize * (visibleWidth - padding * 4) / Math.max(fullWidth, 1))
+            ctx.font = `600 ${labelFont}px system-ui, sans-serif`
             const textWidth = ctx.measureText(status.label).width
-            const labelHeight = fontSize + padding * 2
+            const labelHeight = labelFont + padding * 2
             const labelY = Math.max(0, top - labelHeight - lineWidth)
+            const labelX = Math.max(visibleLeft, Math.min(x, visibleLeft + visibleWidth - textWidth - padding * 2))
             ctx.fillStyle = color
-            ctx.fillRect(x, labelY, textWidth + padding * 2, labelHeight)
+            ctx.fillRect(labelX, labelY, textWidth + padding * 2, labelHeight)
             ctx.fillStyle = '#ffffff'
             ctx.textBaseline = 'top'
-            ctx.fillText(status.label, x + padding, labelY + padding)
+            ctx.fillText(status.label, labelX + padding, labelY + padding)
           }
         })
       }
@@ -208,7 +222,18 @@ export const WebcamCapture = forwardRef<WebcamCaptureHandle, WebcamCaptureProps>
         const tick = () => {
           if (cancelled) return
           const video = videoRef.current
-          const detection = video ? detectFacesInVideo(detector, video) : null
+          let detection: FrameDetection | null
+          try {
+            detection = video ? detectFacesInVideo(detector, video) : null
+          } catch (error) {
+            // Some browsers/GPUs cannot give MediaPipe a WebGL context ("activeTexture"
+            // of undefined). Stop the local detector; callers fall back to the server.
+            console.warn('Local face detector stopped, using the server detector', error)
+            localDetectorRef.current = false
+            detectionRef.current = null
+            draw(null)
+            return
+          }
           detectionRef.current = detection
           draw(detection)
           timer = window.setTimeout(tick, DETECTION_INTERVAL_MS)
@@ -227,15 +252,19 @@ export const WebcamCapture = forwardRef<WebcamCaptureHandle, WebcamCaptureProps>
       if (!autoCapture || !cameraActive || !onCaptureFrame) return
       let cancelled = false
       let inFlight = false
+      let lastSentAt = 0
       const captureForScan = async () => {
         if (cancelled || inFlight) return
-        // Gate: without exactly one usable face in view, do not upload anything.
-        // If the local detector failed to load, frames are sent as before.
+        // Gate: frames without a usable face are normally not uploaded. The
+        // local detector can miss real faces (dim light, low-end webcam), so a
+        // frame is still sent every GATE_FALLBACK_MS for the server to judge.
         if (gateWithFaceDetector && localDetectorRef.current) {
           const video = videoRef.current
           const detection = detectionRef.current
-          if (!video || !detection || !isFrameWorthSending(detection, video.videoWidth, video.videoHeight)) return
+          const worth = Boolean(video && detection && isFrameWorthSending(detection, video.videoWidth, video.videoHeight))
+          if (!worth && Date.now() - lastSentAt < GATE_FALLBACK_MS) return
         }
+        lastSentAt = Date.now()
         const frame = captureSnapshot(false)
         if (!frame) return
         inFlight = true
@@ -264,11 +293,11 @@ export const WebcamCapture = forwardRef<WebcamCaptureHandle, WebcamCaptureProps>
     }))
 
     return (
-      <div className="flex flex-col items-center w-full">
+      <div className={`flex flex-col items-center w-full ${fill ? 'h-full' : ''}`}>
         {/* Camera viewport */}
         <div
-          className="relative w-full overflow-hidden rounded-xl bg-slate-900"
-          style={{ aspectRatio: '4/3', minHeight: 300 }}
+          className={`relative w-full overflow-hidden bg-slate-900 ${fill ? 'h-full' : 'rounded-xl'}`}
+          style={fill ? undefined : { aspectRatio: '4/3', minHeight: 300 }}
         >
           {/* Scan line overlay */}
           {showOverlays && (isScanning || showScanLine) && cameraActive && (
@@ -283,7 +312,7 @@ export const WebcamCapture = forwardRef<WebcamCaptureHandle, WebcamCaptureProps>
             <div className="absolute inset-0 z-10 pointer-events-none flex items-center justify-center">
               <div
                 style={{
-                  width: '55%',
+                  width: fill ? 'min(72%, 52vh)' : '55%',
                   aspectRatio: '3/4',
                   border: '2px solid rgba(20,143,131,0.7)',
                   borderRadius: '50%',
@@ -333,13 +362,13 @@ export const WebcamCapture = forwardRef<WebcamCaptureHandle, WebcamCaptureProps>
           )}
 
           {showOverlays && cameraActive && !children && (
-            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 bg-slate-900/75 text-white text-[10px] px-3 py-1 rounded-full backdrop-blur-sm pointer-events-none">
+            <div className={`absolute left-1/2 -translate-x-1/2 z-20 bg-slate-900/75 text-white rounded-full backdrop-blur-sm pointer-events-none ${fill ? 'bottom-8 whitespace-nowrap px-4 py-2 text-sm font-semibold' : 'bottom-3 text-[10px] px-3 py-1'}`}>
               {overlayText}
             </div>
           )}
 
           {/* Corner brackets decoration */}
-          {showOverlays && (
+          {showOverlays && !fill && (
             <>
               <div className="absolute top-3 left-3 w-5 h-5 border-t-2 border-l-2 border-teal-400/60 rounded-tl pointer-events-none z-10" />
               <div className="absolute top-3 right-3 w-5 h-5 border-t-2 border-r-2 border-teal-400/60 rounded-tr pointer-events-none z-10" />

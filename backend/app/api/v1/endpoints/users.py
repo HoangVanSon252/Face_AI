@@ -28,6 +28,22 @@ def _get_user_or_404(db: Session, user_id: int) -> User:
     return user
 
 
+# Admins never grant or take away admin privileges: one stolen or careless admin session
+# must not be able to create more admins, or lock out the others. Admin accounts are
+# managed by the single system owner (endpoints/system.py) or on the server (app/cli.py).
+SERVER_ONLY_ADMIN = "Tài khoản Quản trị viên chỉ do Chủ sở hữu hệ thống quản lý."
+ROLE_IS_FIXED = (
+    "Không thể đổi vai trò tài khoản: vai trò gắn với hồ sơ (mã sinh viên, lớp, dữ liệu khuôn mặt, ca dạy). "
+    "Hãy tạo tài khoản mới với vai trò đúng và khóa tài khoản cũ."
+)
+
+
+def _forbid_managing_other_admin(target: User, current_user: User) -> None:
+    # Other admins are managed by the system owner; the owner only on the server.
+    if target.role in (RoleEnum.ADMIN, RoleEnum.OWNER) and target.id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=SERVER_ONLY_ADMIN)
+
+
 def _ensure_last_admin_is_protected(db: Session, target: User, new_role: RoleEnum, new_status: UserStatusEnum) -> None:
     removing_active_admin = target.role == RoleEnum.ADMIN and target.status == UserStatusEnum.ACTIVE and (
         new_role != RoleEnum.ADMIN or new_status != UserStatusEnum.ACTIVE
@@ -50,8 +66,10 @@ def list_users(
     current_user: User = Depends(get_current_active_user),
 ):
     statement = db.query(User).options(joinedload(User.student_profile), joinedload(User.lecturer_profile))
-    if current_user.role == RoleEnum.STUDENT:
+    if current_user.role not in (RoleEnum.ADMIN, RoleEnum.LECTURER):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
+    # The system owner account is invisible to school staff.
+    statement = statement.filter(User.role != RoleEnum.OWNER)
     if current_user.role == RoleEnum.LECTURER:
         # Lecturers can resolve students to add them to class sections,
         # but not administrators or other lecturers.
@@ -85,6 +103,8 @@ def create_user(
     db: Session = Depends(get_db),
     current_user: User = require_admin,
 ):
+    if user_in.role in (RoleEnum.ADMIN, RoleEnum.OWNER):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=SERVER_ONLY_ADMIN)
     created_user = UserService.create_user(db=db, user_in=user_in)
     write_audit_log(
         db,
@@ -109,7 +129,10 @@ def update_user(
     current_user: User = require_admin,
 ):
     target = _get_user_or_404(db, user_id)
-    if target.id == current_user.id and (data.status not in (None, UserStatusEnum.ACTIVE) or (data.role is not None and data.role != RoleEnum.ADMIN)):
+    if data.role is not None and data.role != target.role:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ROLE_IS_FIXED)
+    _forbid_managing_other_admin(target, current_user)
+    if target.id == current_user.id and data.status not in (None, UserStatusEnum.ACTIVE):
         raise HTTPException(status_code=400, detail="Admin cannot lock or demote their own account")
 
     new_role = data.role or target.role
@@ -161,6 +184,7 @@ def reset_password(
     current_user: User = require_admin,
 ):
     target = _get_user_or_404(db, user_id)
+    _forbid_managing_other_admin(target, current_user)
     target.password_hash = get_password_hash(data.new_password)
     revoke_all_user_tokens(db, target.id, commit=False)
     write_audit_log(db, action="ADMIN_PASSWORD_RESET", actor_user_id=current_user.id, entity_type="USER", entity_id=target.id, request=request, commit=False)
@@ -192,10 +216,7 @@ def delete_user(
     target = _get_user_or_404(db, user_id)
     if target.id == current_user.id:
         raise HTTPException(status_code=400, detail="Admin cannot delete their own account")
-    if target.role == RoleEnum.ADMIN:
-        active_admin_count = db.query(User).filter(User.role == RoleEnum.ADMIN, User.status == UserStatusEnum.ACTIVE).count()
-        if active_admin_count <= 1:
-            raise HTTPException(status_code=409, detail="Cannot delete the last active admin")
+    _forbid_managing_other_admin(target, current_user)
 
     target.status = UserStatusEnum.LOCKED
     revoke_all_user_tokens(db, target.id, commit=False)

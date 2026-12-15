@@ -42,7 +42,7 @@ class Settings(BaseSettings):
     # Kiosk gửi 1 frame / 1,6s ≈ 38/phút; 90/phút chừa dư cho thao tác chụp tay.
     RATE_LIMIT_FACE_RECOGNIZE: str = "90/minute"
     RATE_LIMIT_FACE_DETECT: str = "90/minute"
-    RATE_LIMIT_FACE_ENROLL: str = "10/hour"
+    RATE_LIMIT_FACE_ENROLL: str = "20/hour"
     RATE_LIMIT_WS_TICKET: str = "30/minute"
 
     MYSQL_USER: str
@@ -75,10 +75,26 @@ class Settings(BaseSettings):
     FACE_MIN_SAMPLES: int = 3
     FACE_MAX_SAMPLES: int = 5
     FACE_MIN_QUALITY_SCORE: float = 0.65
-    FACE_MATCH_THRESHOLD: float = 0.55
-    # InsightFace cosine scores around 0.80 are stable matches in this
-    # deployment; lower scores remain in the teacher review queue.
-    FACE_AUTO_APPROVE_THRESHOLD: float = 0.80
+    # buffalo_l measured on webcam-like frames: different people <= ~0.21 cosine,
+    # the same person (pose/light changes) mostly >= 0.5. See services/face_policy.py.
+    FACE_MATCH_THRESHOLD: float = 0.45
+    # Matches at or above this, with strict liveness and a clear margin, are auto-approved;
+    # anything lower goes to the teacher review queue.
+    FACE_AUTO_APPROVE_THRESHOLD: float = 0.65
+    # Best student must beat any other student of the section by this much, else review.
+    FACE_MATCH_MARGIN: float = 0.06
+    # Tiered liveness: >= FACE_LIVENESS_THRESHOLD is live; between the floor and it is
+    # "uncertain" (accepted, never auto-approved); below the floor is rejected as spoof.
+    FACE_LIVENESS_THRESHOLD: float = 0.80
+    FACE_LIVENESS_REVIEW_FLOOR: float = 0.50
+    # Enrollment samples must show the same person (median cosine to the other samples).
+    FACE_ENROLL_SAME_PERSON_SIMILARITY: float = 0.40
+    # Check-ins are accepted this many minutes before scheduled_start_at (counted PRESENT).
+    ATTENDANCE_EARLY_CHECKIN_MINUTES: int = 15
+    # The maintenance job closes OPEN sessions this long after their scheduled end.
+    SESSION_AUTO_CLOSE_GRACE_MINUTES: int = 30
+    # Shared secret sent to ai_service as X-Internal-API-Key (empty = not sent).
+    AI_INTERNAL_API_KEY: str | None = None
 
     # AES-256-GCM key (Base64, 32 bytes) encrypting face embeddings at rest.
     # Generate: python -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())"

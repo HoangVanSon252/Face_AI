@@ -20,7 +20,12 @@ const VIEW_PATHS: Record<View, string> = {
   'Danh sách sinh viên lớp': '/classes/roster',
   'Học kỳ': '/admin/semesters',
   'Lịch học': '/schedule',
+  'Ca học': '/sections',
   'Project management': '/projects',
+  'Duyệt điểm danh': '/teaching/review',
+  'Cảnh báo chuyên cần': '/teaching/alerts',
+  'Tài khoản': '/account',
+  'Thiết bị điểm danh': '/admin/scanners',
 }
 
 const SESSION_PATH = /^\/sessions\/(\d+)\/live\/?$/
@@ -52,15 +57,17 @@ export function pathFor(view: View, params: { sessionId?: number; rosterClassId?
 
 /** Pages each role may open; anything else redirects to the dashboard. */
 const ROLE_VIEWS: Record<Role, View[]> = {
-  student: ['Tổng quan', 'Lịch học', 'Đăng ký khuôn mặt', 'Lịch sử điểm danh', 'Khiếu nại'],
+  student: ['Tổng quan', 'Lịch học', 'Đăng ký khuôn mặt', 'Lịch sử điểm danh', 'Khiếu nại', 'Tài khoản'],
+  // Lecturers do not enrol faces: only students register their own biometrics.
   teacher: [
-    'Tổng quan', 'Lịch học', 'Môn học', 'Lớp học', 'Điểm danh', 'Lịch sử điểm danh', 'Chi tiết phiên điểm danh',
-    'Danh sách sinh viên lớp', 'Khiếu nại', 'Báo cáo', 'Đăng ký khuôn mặt',
+    'Tổng quan', 'Lịch học', 'Ca học', 'Môn học', 'Lớp học', 'Điểm danh', 'Lịch sử điểm danh', 'Chi tiết phiên điểm danh',
+    'Danh sách sinh viên lớp', 'Khiếu nại', 'Báo cáo', 'Duyệt điểm danh', 'Cảnh báo chuyên cần', 'Tài khoản',
   ],
+  owner: ['Tổng quan'],
   admin: [
-    'Tổng quan', 'Học kỳ', 'Người dùng', 'Môn học', 'Lớp học', 'Lịch học', 'Điểm danh', 'Lịch sử điểm danh',
+    'Tổng quan', 'Học kỳ', 'Người dùng', 'Môn học', 'Ca học', 'Lớp học', 'Lịch học', 'Điểm danh', 'Lịch sử điểm danh',
     'Chi tiết phiên điểm danh', 'Danh sách sinh viên lớp', 'Khiếu nại', 'Báo cáo', 'Nhật ký kiểm toán',
-    'Đăng ký khuôn mặt', 'Project management',
+    'Đăng ký khuôn mặt', 'Project management', 'Tài khoản', 'Thiết bị điểm danh',
   ],
 }
 
@@ -70,9 +77,10 @@ export function canOpen(role: Role, view: View): boolean {
 
 /** What each role calls a page (menu, breadcrumb and page title). */
 const ROLE_LABELS: Record<Role, Partial<Record<View, string>>> = {
-  admin: { 'Lớp học': 'Lớp hành chính', 'Môn học': 'Môn học & ca học', 'Lịch học': 'Lịch học toàn trường' },
-  teacher: { 'Lịch học': 'Lịch dạy', 'Môn học': 'Ca học của tôi', 'Lớp học': 'Lớp hành chính', 'Điểm danh': 'Phiên & lịch sử' },
+  admin: { 'Lớp học': 'Lớp hành chính', 'Ca học': 'Ca học & lịch', 'Lịch học': 'Lịch học toàn trường' },
+  teacher: { 'Lịch học': 'Lịch dạy', 'Ca học': 'Ca học của tôi', 'Môn học': 'Ca học của tôi', 'Lớp học': 'Lớp hành chính', 'Điểm danh': 'Phiên & lịch sử' },
   student: {},
+  owner: {},
 }
 
 export function labelFor(role: Role, view: View): string {

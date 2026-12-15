@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
     ENVIRONMENT: str = "development"
     DEBUG: bool = False
+    # When set, every /api/v1/face/* call must carry this value in X-Internal-API-Key.
+    INTERNAL_API_KEY: str | None = None
 
     @field_validator("DEBUG", mode="before")
     @classmethod
@@ -34,6 +36,12 @@ class Settings(BaseSettings):
 
     MODEL_PROVIDERS: str = "CPUExecutionProvider"
     DETECTION_SIZE: int = 640
+    # InsightFace model pack. buffalo_l (ResNet50) is the most accurate; buffalo_s
+    # (MobileFaceNet) fits small hosts (~512 MB RAM). Embeddings of the two packs are
+    # not comparable: changing it means every student registers their face again.
+    FACE_MODEL_NAME: str = "buffalo_l"
+    # ONNX memory arena trades RAM for speed; turn it off on small hosts.
+    ONNX_MEMORY_ARENA: bool = True
     # Số luồng ONNX cho mỗi tiến trình. Khi chạy nhiều worker, đặt bằng
     # số_core / số_worker để các worker không tranh nhau CPU. 0 = để ONNX tự chọn.
     ONNX_INTRA_OP_THREADS: int = 0

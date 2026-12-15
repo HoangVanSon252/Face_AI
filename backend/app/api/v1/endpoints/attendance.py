@@ -35,21 +35,26 @@ def create_manual_check_in(
     current_user=Depends(dependencies.require_role([RoleEnum.LECTURER.value])),
 ):
     session = dependencies.require_session_access(db, session_id, current_user)
-    if session.status != SessionStatusEnum.OPEN:
-        raise HTTPException(status_code=409, detail="Attendance session is not open")
+    if session.status not in (SessionStatusEnum.OPEN, SessionStatusEnum.CLOSED):
+        raise HTTPException(status_code=409, detail="Chỉ điểm danh thủ công khi phiên đang mở hoặc đã kết thúc")
+    if session.status == SessionStatusEnum.CLOSED and data.status is None:
+        raise HTTPException(status_code=422, detail="Phiên đã kết thúc: hãy chọn trạng thái điểm danh")
     if not crud_attendance.is_enrolled(db, session.section_id, data.student_id):
         raise HTTPException(status_code=403, detail="Student is not enrolled in this section")
     try:
         # Manual attendance uses the server clock as the authoritative time;
-        # this prevents a browser from backdating a late check-in.
+        # this prevents a browser from backdating a late check-in. Absences and
+        # records added after the session have no check-in time.
+        present = data.status in (None, AttendanceStatusEnum.PRESENT, AttendanceStatusEnum.LATE)
+        check_in_at = datetime.utcnow() if present and session.status == SessionStatusEnum.OPEN else None
         record = crud_attendance.create_manual_check_in(
-            db, session, data.student_id, datetime.utcnow(), data.note
+            db, session, data.student_id, check_in_at, data.note, data.status
         )
         notifications.notify_check_in(db, record)
         write_audit_log(
             db, action="ATTENDANCE_CREATED", actor_user_id=current_user.id,
             entity_type="ATTENDANCE_RECORD", entity_id=record.id,
-            details={"session_id": session_id, "student_id": data.student_id},
+            details={"session_id": session_id, "student_id": data.student_id, "status": record.status.value},
         )
         db.commit()
         db.refresh(record)

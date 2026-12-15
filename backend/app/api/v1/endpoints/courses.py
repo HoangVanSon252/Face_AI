@@ -16,7 +16,9 @@ from app.models.user import RoleEnum
 from app.services import notifications
 from app.services.realtime import realtime_service
 from app.services.audit_service import write_audit_log
-from app.models.course import SubjectClass, AdministrativeClass, Enrollment, EnrollmentStatusEnum
+from app.services import timetable
+from app.core.time_slots import slot_label, slots_payload, TIME_SLOTS
+from app.models.course import SubjectClass, AdministrativeClass, ClassSection, Enrollment, EnrollmentStatusEnum
 
 router = APIRouter()
 
@@ -30,6 +32,14 @@ class ClassSectionUpdate(BaseModel):
     section_code: str | None = Field(default=None, min_length=1, max_length=40)
     lecturer_id: int | None = None
     room: str | None = Field(default=None, max_length=50)
+    weekday: int | None = Field(default=None, ge=0, le=6)
+    slot: int | None = Field(default=None, ge=1, le=3)
+
+
+@router.get("/time-slots")
+def list_time_slots(current_user=Depends(dependencies.get_current_active_user)):
+    """The fixed weekly teaching slots a ca học can take."""
+    return slots_payload()
 
 
 def _notify_assignment(db: Session, section, actor_id: int) -> None:
@@ -55,8 +65,20 @@ require_staff  = dependencies.require_role([RoleEnum.ADMIN.value, RoleEnum.LECTU
 
 
 @router.get("/student-classes")
-def list_administrative_classes(db: Session = Depends(dependencies.get_db), _: Any = Depends(require_staff)):
-    return db.query(AdministrativeClass).order_by(AdministrativeClass.code).all()
+def list_administrative_classes(db: Session = Depends(dependencies.get_db), current_user=Depends(require_staff)):
+    query = db.query(AdministrativeClass)
+    if current_user.role == RoleEnum.LECTURER:
+        # Lecturers see only the classes of students they teach (read-only).
+        from app.models.user import Student
+        codes = (
+            db.query(Student.administrative_class)
+            .join(Enrollment, Enrollment.student_id == Student.user_id)
+            .join(ClassSection, ClassSection.id == Enrollment.section_id)
+            .filter(ClassSection.lecturer_id == current_user.id, Enrollment.status == EnrollmentStatusEnum.ENROLLED)
+            .distinct()
+        )
+        query = query.filter(AdministrativeClass.code.in_(codes))
+    return query.order_by(AdministrativeClass.code).all()
 
 
 @router.post("/student-classes", status_code=201)
@@ -175,8 +197,20 @@ def create_section(
     from app.models.user import Lecturer
     if db.get(Lecturer, data.lecturer_id) is None:
         raise HTTPException(status_code=422, detail="Hãy chọn giảng viên phụ trách ca học")
+    if (data.weekday is None) != (data.slot is None):
+        raise HTTPException(status_code=422, detail="Chọn cả thứ và ca học")
+    if data.weekday is not None:
+        timetable.ensure_slot_is_free(
+            db, semester_id=data.semester_id, weekday=data.weekday, slot=data.slot,
+            lecturer_id=data.lecturer_id, room=data.room,
+        )
     section = crud_course.create_section(db, data)
-    write_audit_log(db, action="CLASS_CREATED", actor_user_id=current_user.id, entity_type="CLASS_SECTION", entity_id=section.id, details={"section_code": section.section_code})
+    # The whole semester's sessions follow from the weekly slot.
+    generated = timetable.generate_from_slot(db, section)
+    write_audit_log(
+        db, action="CLASS_CREATED", actor_user_id=current_user.id, entity_type="CLASS_SECTION", entity_id=section.id,
+        details={"section_code": section.section_code, "slot": slot_label(section.weekday, section.slot), "sessions_generated": len(generated)},
+    )
     _notify_assignment(db, section, current_user.id)
     db.commit()
     db.refresh(section)
@@ -299,10 +333,31 @@ def update_section(section_id: int, data: ClassSectionUpdate, db: Session = Depe
             raise HTTPException(status_code=422, detail="Giảng viên không tồn tại")
     else:
         changes.pop("lecturer_id", None)
+    new_weekday = changes.get("weekday", obj.weekday)
+    new_slot = changes.get("slot", obj.slot)
+    slot_changed = (new_weekday, new_slot) != (obj.weekday, obj.slot)
+    if slot_changed and (new_weekday is None or new_slot is None):
+        raise HTTPException(status_code=422, detail="Chọn cả thứ và ca học")
+    if new_weekday is not None:
+        timetable.ensure_slot_is_free(
+            db, semester_id=obj.semester_id, weekday=new_weekday, slot=new_slot,
+            lecturer_id=changes.get("lecturer_id") or obj.lecturer_id,
+            room=changes["room"] if "room" in changes else obj.room, exclude_id=obj.id,
+        )
     for field, value in changes.items():
         if value is not None:
             setattr(obj, field, value)
-    write_audit_log(db, action="CLASS_UPDATED", actor_user_id=current_user.id, entity_type="CLASS_SECTION", entity_id=section_id, details={"section_code": obj.section_code})
+    regenerated = timetable.generate_from_slot(db, obj) if slot_changed else []
+    write_audit_log(
+        db, action="CLASS_UPDATED", actor_user_id=current_user.id, entity_type="CLASS_SECTION", entity_id=section_id,
+        details={"section_code": obj.section_code, "slot": slot_label(obj.weekday, obj.slot), "sessions_regenerated": len(regenerated) if slot_changed else None},
+    )
+    if slot_changed:
+        notifications.notify(
+            db, notifications.others(notifications.section_student_ids(db, section_id) + [obj.lecturer_id], current_user.id),
+            "SCHEDULE_UPDATED", f"Lịch học {notifications.section_label(obj)} đổi sang {slot_label(obj.weekday, obj.slot)}",
+            f"{len(regenerated)} buổi còn lại trong học kỳ đã được xếp lại.", link="/schedule",
+        )
     if "lecturer_id" in changes:
         _notify_assignment(db, obj, current_user.id)
     try:
@@ -451,12 +506,41 @@ def section_overview(section_id: int, db: Session = Depends(dependencies.get_db)
         .order_by(Student.administrative_class, Student.student_code)
         .all()
     )
+    from app.models.attendance import AttendanceStatusEnum, SessionStatusEnum
     names = {c.code: c.name for c in db.query(AdministrativeClass).all()}
+    # Attendance over sessions already held (closed): one record per student per session.
+    held = (
+        db.query(func.count(AttendanceSession.id))
+        .filter(AttendanceSession.section_id == section_id, AttendanceSession.status == SessionStatusEnum.CLOSED)
+        .scalar()
+        or 0
+    )
+    tally: dict[int, dict[str, int]] = {}
+    for student_id, status, n in (
+        db.query(AttendanceRecord.student_id, AttendanceRecord.status, func.count(AttendanceRecord.id))
+        .join(AttendanceSession)
+        .filter(AttendanceSession.section_id == section_id, AttendanceSession.status == SessionStatusEnum.CLOSED)
+        .group_by(AttendanceRecord.student_id, AttendanceRecord.status)
+        .all()
+    ):
+        tally.setdefault(student_id, {})[status.value] = n
+
+    def attendance_of(student_id: int) -> dict:
+        t = tally.get(student_id, {})
+        present, late = t.get(AttendanceStatusEnum.PRESENT.value, 0), t.get(AttendanceStatusEnum.LATE.value, 0)
+        excused = t.get(AttendanceStatusEnum.EXCUSED.value, 0)
+        absent = max(held - present - late - excused, 0)
+        return {
+            "present": present, "late": late, "excused": excused, "absent": absent,
+            # Excused absences do not count against attendance.
+            "rate": round((present + late + excused) / held, 4) if held else None,
+        }
+
     groups: dict[str, dict] = {}
     for row in rows:
         code = row.administrative_class or ""
         group = groups.setdefault(code, {"code": code, "name": names.get(code), "students": []})
-        group["students"].append({"id": row.user_id, "student_code": row.student_code, "full_name": row.full_name})
+        group["students"].append({"id": row.user_id, "student_code": row.student_code, "full_name": row.full_name, "attendance": attendance_of(row.user_id)})
     for group in groups.values():
         group["student_count"] = len(group["students"])
 
@@ -477,6 +561,11 @@ def section_overview(section_id: int, db: Session = Depends(dependencies.get_db)
         "section_code": section.section_code,
         "room": section.room,
         "status": section.status.value,
+        "weekday": section.weekday,
+        "slot": section.slot,
+        "slot_label": slot_label(section.weekday, section.slot),
+        "slot_time": {"start": TIME_SLOTS[section.slot].start, "end": TIME_SLOTS[section.slot].end} if section.slot in TIME_SLOTS else None,
+        "held_sessions": held,
         "course": {"id": section.course.id, "code": section.course.course_code, "name": section.course.course_name},
         "semester": {"id": section.semester.id, "code": section.semester.code, "start_date": section.semester.start_date.isoformat(), "end_date": section.semester.end_date.isoformat()},
         "lecturer": {"id": section.lecturer_id, "full_name": lecturer.full_name if lecturer else None},

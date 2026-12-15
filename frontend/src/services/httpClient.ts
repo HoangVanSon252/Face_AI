@@ -157,7 +157,7 @@ export async function request<T>(endpoint: string, options: RequestOptions = {})
     response = await fetch(url, fetchOptions)
   } catch (err) {
     throw new ApiError(
-      'Không thể kết nối đến máy chủ Backend. Vui lòng kiểm tra server backend đang chạy (http://127.0.0.1:8000).',
+      'Không kết nối được tới hệ thống. Hãy kiểm tra mạng rồi thử lại sau ít phút.',
       0,
       'NETWORK_ERROR'
     )
@@ -213,9 +213,7 @@ export async function request<T>(endpoint: string, options: RequestOptions = {})
     if (responseData) {
       if (typeof responseData.detail === 'string') {
         errorMsg = responseData.detail
-      } else if (Array.isArray(responseData.detail)) {
-        errorMsg = responseData.detail.map((d: any) => `${d.loc?.join('.')}: ${d.msg}`).join(', ')
-      } else if (responseData.message) {
+      } else if (typeof responseData.message === 'string' && responseData.message) {
         errorMsg = responseData.message
       }
       errorCode = responseData.code
@@ -223,9 +221,7 @@ export async function request<T>(endpoint: string, options: RequestOptions = {})
 
     if (!endpoint.includes('/auth/login')) {
       const isSessionDead = response.status === 401
-      const isAccountLocked =
-        response.status === 403 &&
-        (errorMsg.toLowerCase().includes('inactive') || errorMsg.toLowerCase().includes('locked'))
+      const isAccountLocked = response.status === 403 && errorCode === 'ACCOUNT_LOCKED'
       if (isSessionDead || isAccountLocked) {
         removeStoredToken()
         if (typeof window !== 'undefined') {
@@ -247,6 +243,38 @@ export async function request<T>(endpoint: string, options: RequestOptions = {})
 
   notifyDataChanged(endpoint, options.method)
   return responseData as T
+}
+
+/**
+ * GET a binary resource (e.g. an attendance evidence photo) with the access token,
+ * refreshing it once on 401. Returns an object URL; the caller must revoke it.
+ */
+export async function requestObjectUrl(endpoint: string): Promise<string> {
+  const url = endpoint.startsWith('http') ? endpoint : `${API_BASE_URL}${endpoint}`
+  const doFetch = (token: string | null) =>
+    fetch(url, {
+      method: 'GET',
+      credentials: 'include',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+
+  let response = await doFetch(getStoredToken())
+  if (response.status === 401) {
+    const newToken = await refreshAccessToken()
+    if (newToken) response = await doFetch(newToken)
+  }
+  if (!response.ok) {
+    let message = 'Không tải được ảnh bằng chứng.'
+    try {
+      const data = await response.json()
+      if (typeof data?.detail === 'string') message = data.detail
+      else if (typeof data?.message === 'string') message = data.message
+    } catch {
+      // non-JSON error body
+    }
+    throw new ApiError(message, response.status)
+  }
+  return URL.createObjectURL(await response.blob())
 }
 
 export const httpClient = {

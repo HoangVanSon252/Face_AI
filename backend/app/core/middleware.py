@@ -52,7 +52,7 @@ class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
                 content={
                     "success": False,
                     "code": "REQUEST_TOO_LARGE",
-                    "message": "Request body exceeds the allowed size",
+                    "message": "Dữ liệu gửi lên quá lớn.",
                     "data": None,
                     "error": None,
                 },
@@ -92,7 +92,28 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
         return response
 
 
+class UnhandledErrorMiddleware(BaseHTTPMiddleware):
+    """Turn a crash into the usual JSON 500 *inside* CORS.
+
+    FastAPI's Exception handler runs in the outermost ServerErrorMiddleware, so its
+    500 carries no CORS headers; a cross-site frontend then sees a network error
+    ("cannot reach the server") instead of the error.
+    """
+
+    async def dispatch(self, request: Request, call_next):
+        try:
+            return await call_next(request)
+        except Exception:  # noqa: BLE001 - logged, answered as a generic 500
+            logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+            return JSONResponse(
+                status_code=500,
+                content={"success": False, "code": "INTERNAL_SERVER_ERROR", "message": "Hệ thống đang gặp sự cố. Vui lòng thử lại sau ít phút.", "data": None, "error": None},
+            )
+
+
 def setup_middlewares(app: FastAPI) -> None:
+    # Added first = innermost: its 500 still passes through CORS below.
+    app.add_middleware(UnhandledErrorMiddleware)
     app.add_middleware(
         TrustedHostMiddleware,
         allowed_hosts=settings.allowed_hosts_list,
@@ -110,6 +131,7 @@ def setup_middlewares(app: FastAPI) -> None:
             "Authorization",
             "X-CSRF-Token",
             "X-Request-ID",
+            "X-Device-Token",  # room scanner (kiosk) on another origin
         ],
         expose_headers=["X-Request-ID", "X-Total-Count"],
     )

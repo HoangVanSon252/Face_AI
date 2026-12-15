@@ -72,13 +72,28 @@ def _request(headers=None, path_params=None):
     return Request(scope)
 
 
-def test_user_key_separates_users_behind_the_same_ip():
-    first = user_key(_request({"Authorization": "Bearer a"}))
-    second = user_key(_request({"Authorization": "Bearer b"}))
+def _token(sub, jti):
+    from jose import jwt
+    from app.core.config import settings
+    return jwt.encode({"sub": sub, "jti": jti, "type": "access"}, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
-    assert first != second
-    assert "Bearer" not in first
+
+def test_user_key_separates_users_behind_the_same_ip():
+    first = user_key(_request({"Authorization": f"Bearer {_token('1', 'a')}"}))
+    second = user_key(_request({"Authorization": f"Bearer {_token('2', 'b')}"}))
+
+    assert first == "user:1"
+    assert second == "user:2"
     assert user_key(_request()) == "10.0.0.5"
+
+
+def test_user_key_survives_token_refresh_and_ignores_forged_tokens():
+    # A refreshed token for the same user keeps the same bucket.
+    assert user_key(_request({"Authorization": f"Bearer {_token('7', 'x')}"})) == user_key(
+        _request({"Authorization": f"Bearer {_token('7', 'y')}"})
+    )
+    # Unsigned/invalid tokens cannot pick someone else's bucket; they fall back to IP.
+    assert user_key(_request({"Authorization": "Bearer not-a-jwt"})) == "10.0.0.5"
 
 
 def test_session_key_buckets_by_attendance_session():
@@ -149,3 +164,61 @@ def test_ai_slot_is_released_after_errors(monkeypatch):
     for _ in range(3):  # would block on the 2nd call if the slot leaked
         with pytest.raises(HTTPException):
             ai_client.analyze_face("x" * 200)
+
+
+def test_recognition_asks_ai_for_the_nearest_face_but_enrollment_does_not(monkeypatch):
+    sent = []
+
+    class Client:
+        def post(self, path, json, **kwargs):
+            sent.append(json)
+
+            class R:
+                status_code = 200
+
+                def json(self):
+                    return {"ok": True}
+            return R()
+
+    monkeypatch.setattr(ai_client, "get_client", lambda: Client())
+    ai_client.analyze_face("x" * 200)
+    ai_client.analyze_face("x" * 200, select_largest=True)
+    assert "select_largest" not in sent[0]
+    assert sent[1]["select_largest"] is True
+
+
+def test_detect_frame_reports_an_unreachable_ai_service_instead_of_no_face(monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    from app.services import ai_client
+
+    def down(*_args, **_kwargs):
+        raise HTTPException(status_code=503, detail="AI service is unavailable")
+
+    def bad_frame(*_args, **_kwargs):
+        raise HTTPException(status_code=422, detail="No face")
+
+    monkeypatch.setattr(ai_client, "_post", bad_frame)
+    assert ai_client.detect_faces_fast("data:image/jpeg;base64,AAAA") == {"face_count": 0, "faces": []}
+    monkeypatch.setattr(ai_client, "_post", down)
+    with pytest.raises(HTTPException) as err:
+        ai_client.detect_faces_fast("data:image/jpeg;base64,AAAA")
+    assert err.value.status_code == 503
+
+    def wrong_key(*_args, **_kwargs):
+        raise HTTPException(status_code=401, detail="Invalid internal API key")
+
+    monkeypatch.setattr(ai_client, "_post", wrong_key)
+    with pytest.raises(HTTPException) as err:
+        ai_client.detect_faces_fast("data:image/jpeg;base64,AAAA")
+    assert err.value.status_code == 503
+    assert "internal API key" in err.value.detail
+
+    def wrong_url(*_args, **_kwargs):
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    monkeypatch.setattr(ai_client, "_post", wrong_url)
+    with pytest.raises(HTTPException) as err:
+        ai_client.detect_faces_fast("data:image/jpeg;base64,AAAA")
+    assert err.value.status_code == 503
+    assert "AI_SERVICE_URL" in err.value.detail

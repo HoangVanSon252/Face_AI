@@ -1,4 +1,8 @@
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+// The frontend package is an ES module: there is no __dirname.
+const HERE = path.dirname(fileURLToPath(import.meta.url))
 
 /**
  * Everything the suite creates is named with these prefixes so the purge in
@@ -9,8 +13,8 @@ export const USER_PREFIX = 'e2e_'
 export const CODE_PREFIX = 'ZE2E'
 
 export const BASE_URL = process.env.BASE_URL || 'http://localhost'
-export const REPO_ROOT = path.resolve(__dirname, '..', '..', '..')
-export const WORLD_FILE = path.resolve(__dirname, '..', '..', 'e2e-report', 'world.json')
+export const REPO_ROOT = path.resolve(HERE, '..', '..', '..')
+export const WORLD_FILE = path.resolve(HERE, '..', '..', 'e2e-report', 'world.json')
 
 /** Existing admin account used only to create the throw-away e2e admin. */
 export const BOOTSTRAP_ADMIN = {

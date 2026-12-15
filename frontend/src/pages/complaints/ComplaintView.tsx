@@ -7,8 +7,8 @@ import {
   FileText,
   AlertCircle,
 } from 'lucide-react'
-import type { ComplaintRequest, Role, User, AttendanceLog, ClassItem, AttendanceSession } from '../../types'
-import { complaintService, attendanceService, classService, sessionService } from '../../services/api'
+import type { ComplaintRequest, Role, User, AttendanceLog, ClassItem } from '../../types'
+import { complaintService, attendanceService, classService } from '../../services/api'
 import { Modal } from '../../components/common/Modal'
 import { useToast } from '../../components/common/Toast'
 import { cn } from '../../lib/utils'
@@ -19,6 +19,7 @@ interface ComplaintViewProps {
 }
 
 interface StudentSessionOption {
+  recordId: number
   sessionId: string
   className: string
   classId: string
@@ -50,15 +51,15 @@ export function ComplaintView({ role, currentUser }: ComplaintViewProps) {
       setComplaints(list)
 
       // STU_04: Load valid attended/assigned sessions for this student from DB
-      const [studentLogs, classesList, sessionsList] = await Promise.all([
+      const [studentLogs, classesList] = await Promise.all([
         attendanceService.getStudentLogs(currentUser.userId).catch(() => []),
         classService.getClasses().catch(() => []),
-        sessionService.getSessions().catch(() => []),
       ])
 
       const formattedSessions: StudentSessionOption[] = (studentLogs as AttendanceLog[]).map((l: AttendanceLog) => {
         const matchedClass = (classesList as ClassItem[]).find((c: ClassItem) => c.classId === l.classId)
         return {
+          recordId: l.id,
           sessionId: l.sessionId,
           className: matchedClass?.className || l.classId,
           classId: l.classId,
@@ -67,19 +68,8 @@ export function ComplaintView({ role, currentUser }: ComplaintViewProps) {
         }
       })
 
-      // If student hasn't logged attendance yet, show available sessions from DB
-      if (formattedSessions.length === 0 && sessionsList.length > 0) {
-        (sessionsList as AttendanceSession[]).slice(0, 5).forEach((s: AttendanceSession) => {
-          formattedSessions.push({
-            sessionId: s.sessionId,
-            className: s.className,
-            classId: s.classId,
-            status: 'absent',
-            checkInTime: 'Chưa điểm danh',
-          })
-        })
-      }
-
+      // Only sessions with an attendance record can be appealed (absent students
+      // get an ABSENT record automatically when the lecturer closes the session).
       setValidSessions(formattedSessions)
       if (formattedSessions.length > 0) {
         setSelectedSessionId(formattedSessions[0].sessionId)
@@ -110,8 +100,8 @@ export function ComplaintView({ role, currentUser }: ComplaintViewProps) {
     }
 
     // STU_04: Kiểm tra session hợp lệ
-    const isValidSession = validSessions.some((s) => s.sessionId === selectedSessionId)
-    if (!isValidSession) {
+    const selectedRecord = validSessions.find((s) => s.sessionId === selectedSessionId)
+    if (!selectedRecord) {
       showToast('Phiên học không hợp lệ hoặc bạn không tham gia phiên học này!', 'error')
       return
     }
@@ -123,6 +113,7 @@ export function ComplaintView({ role, currentUser }: ComplaintViewProps) {
 
     try {
       await complaintService.createComplaint({
+        recordId: selectedRecord.recordId,
         sessionId: selectedSessionId,
         className: selectedCourse,
         studentId: currentUser.userId,
