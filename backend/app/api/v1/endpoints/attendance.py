@@ -18,6 +18,7 @@ from app.schemas.attendance import (
     AttendanceReviewRequest,
     ManualCheckInCreate,
 )
+from app.schemas.common import utc_iso
 from app.services import notifications
 from app.services.audit_service import write_audit_log
 from app.services.realtime import realtime_service
@@ -66,7 +67,7 @@ def create_manual_check_in(
                 "record_id": record.id,
                 "student_id": record.student_id,
                 "status": record.status.value,
-                "check_in_at": record.check_in_at.isoformat() if record.check_in_at else None,
+                "check_in_at": utc_iso(record.check_in_at),
             },
         )
         return record

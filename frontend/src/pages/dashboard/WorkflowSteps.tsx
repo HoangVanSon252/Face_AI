@@ -4,6 +4,7 @@ import type { Role, User, View } from '../../types'
 import { httpClient } from '../../services/httpClient'
 import { adminUserService } from '../../services/adminUsers'
 import { cn } from '../../lib/utils'
+import { parseServerDate } from '../../lib/time'
 
 interface Step {
   label: string
@@ -75,7 +76,7 @@ async function loadSteps(role: Role, user: User): Promise<Loaded> {
       get<{ status: string }[]>('/api/v1/appeals'),
     ])
     const today = new Date().toDateString()
-    const todayCount = sessions.filter((s) => s.status === 'SCHEDULED' && new Date(s.scheduled_start_at).toDateString() === today).length
+    const todayCount = sessions.filter((s) => s.status === 'SCHEDULED' && parseServerDate(s.scheduled_start_at).toDateString() === today).length
     const ran = sessions.filter((s) => s.status === 'OPEN' || s.status === 'CLOSED').length
     const pending = records.filter((r) => r.review_status === 'PENDING').length
     const open = appeals.filter((a) => a.status === 'PENDING').length

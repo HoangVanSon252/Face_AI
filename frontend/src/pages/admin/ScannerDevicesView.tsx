@@ -4,14 +4,15 @@ import { scannerService, type ScannerDevice, type ScannerDeviceWithCode } from '
 import { useToast } from '../../components/common/Toast'
 import { Modal } from '../../components/common/Modal'
 import { ConfirmModal } from '../../components/common/ConfirmModal'
+import { parseServerDate } from '../../lib/time'
 
 const ago = (iso: string | null) => {
   if (!iso) return 'chưa kết nối'
-  const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000))
+  const s = Math.max(0, Math.round((Date.now() - parseServerDate(iso).getTime()) / 1000))
   if (s < 60) return `${s} giây trước`
   if (s < 3600) return `${Math.round(s / 60)} phút trước`
   if (s < 86400) return `${Math.round(s / 3600)} giờ trước`
-  return new Date(iso).toLocaleDateString('vi-VN')
+  return parseServerDate(iso).toLocaleDateString('vi-VN')
 }
 
 const kioskUrl = () => `${window.location.origin}/kiosk`
@@ -181,7 +182,7 @@ export function ScannerDevicesView() {
             <p className="text-sm text-slate-600">rồi nhập mã ghép nối:</p>
             <div data-testid="pairing-code" className="font-mono text-5xl font-extrabold tracking-[0.25em] text-teal-700">{pairing.pairing_code}</div>
             <p className="text-xs text-slate-500">
-              Mã dùng một lần, hết hạn lúc {new Date(pairing.pairing_expires_at).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}.
+              Mã dùng một lần, hết hạn lúc {parseServerDate(pairing.pairing_expires_at).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}.
               Mã chỉ hiển thị lúc này; nếu lỡ đóng, bấm “Ghép lại” để tạo mã mới.
             </p>
           </div>

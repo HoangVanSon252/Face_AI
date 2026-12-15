@@ -5,6 +5,7 @@ import { attendanceService, classService, userService } from '../../services/api
 import { ApiError } from '../../services/httpClient'
 import { useToast } from '../../components/common/Toast'
 import { ConfirmModal } from '../../components/common/ConfirmModal'
+import { parseServerDate } from '../../lib/time'
 
 interface Props {
   classItem: ClassItem
@@ -128,7 +129,7 @@ export function ClassRosterView({ classItem, role, onBack }: Props) {
     }
   }
 
-  const formatDate = (value?: string) => value ? new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'medium' }).format(new Date(value)) : 'Chưa điểm danh'
+  const formatDate = (value?: string) => value ? new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'medium' }).format(parseServerDate(value)) : 'Chưa điểm danh'
   const isNearThreshold = (confidence?: number) => confidence !== undefined && confidence >= 70 && confidence < 80
 
   return (

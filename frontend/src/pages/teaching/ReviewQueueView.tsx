@@ -4,10 +4,11 @@ import { attendanceService, teachingService, type ReviewItem } from '../../servi
 import { useToast } from '../../components/common/Toast'
 import { Modal } from '../../components/common/Modal'
 import { cn } from '../../lib/utils'
+import { parseServerDate } from '../../lib/time'
 
 const pct = (value: number | null) => (value == null ? '—' : `${Math.round(value * 100)}%`)
 const when = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : '—'
+  iso ? parseServerDate(iso).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : '—'
 
 /** Every face check-in waiting for the lecturer, across all sessions, with bulk decisions. */
 export function ReviewQueueView() {

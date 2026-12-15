@@ -93,6 +93,13 @@ class Settings(BaseSettings):
     ATTENDANCE_EARLY_CHECKIN_MINUTES: int = 15
     # The maintenance job closes OPEN sessions this long after their scheduled end.
     SESSION_AUTO_CLOSE_GRACE_MINUTES: int = 30
+    # Timetable sessions open by themselves this many minutes before their start
+    # (keep equal to ATTENDANCE_EARLY_CHECKIN_MINUTES so a scan is never refused).
+    SESSION_AUTO_OPEN_MINUTES_BEFORE: int = 15
+    # Run the open/close scheduler inside the API process (every
+    # SESSION_SCHEDULER_INTERVAL_SECONDS); needed where no maintenance worker runs.
+    SESSION_SCHEDULER_ENABLED: bool = True
+    SESSION_SCHEDULER_INTERVAL_SECONDS: int = 30
     # Shared secret sent to ai_service as X-Internal-API-Key (empty = not sent).
     AI_INTERNAL_API_KEY: str | None = None
 
@@ -130,7 +137,12 @@ class Settings(BaseSettings):
 
     @property
     def mysql_connect_args(self) -> dict:
-        connect_args: dict = {"connect_timeout": self.DB_CONNECT_TIMEOUT}
+        connect_args: dict = {
+            "connect_timeout": self.DB_CONNECT_TIMEOUT,
+            # The app stores naive UTC; NOW()/CURRENT_TIMESTAMP defaults must be UTC
+            # too, whatever time zone the MySQL or TiDB server runs in.
+            "init_command": "SET time_zone = '+00:00'",
+        }
         if self.MYSQL_SSL_REQUIRED:
             certificate_path = self.MYSQL_SSL_CA
             if certificate_path and not Path(certificate_path).exists():

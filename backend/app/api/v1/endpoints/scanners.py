@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.api import dependencies
 from app.core import security
+from app.core.config import settings
 from app.core.limiter import limiter
 from app.models.attendance import AttendanceRecord, AttendanceSession, SessionStatusEnum
 from app.models.course import ClassSection
@@ -218,6 +219,8 @@ def _session_out(session: AttendanceSession) -> dict:
         "start": _iso(session.scheduled_start_at),
         "end": _iso(session.scheduled_end_at),
         "late_after": _iso(session.late_after_at),
+        # When the scheduler opens it by itself (check-in counts from then).
+        "opens_at": _iso(session.scheduled_start_at - timedelta(minutes=settings.SESSION_AUTO_OPEN_MINUTES_BEFORE)),
     }
 
 

@@ -15,6 +15,7 @@ import type { AttendanceLog, AttendanceSession, ClassItem, ComplaintRequest, Use
 import { classService, sessionService, complaintService } from '../../services/api'
 import { useToast } from '../../components/common/Toast'
 import { cn } from '../../lib/utils'
+import { parseServerDate } from '../../lib/time'
 
 interface TeacherDashboardProps {
   currentUser?: User
@@ -214,7 +215,7 @@ export function TeacherDashboard({
               <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-4 text-center my-3">
                 <BookOpen size={24} className="mx-auto text-slate-300 mb-1.5" />
                 <p className="text-xs font-medium text-slate-700">Chưa có phiên nào đang mở</p>
-                <p className="text-[10px] text-slate-400 mt-0.5">Mở phiên điểm danh để bắt đầu quét nhận diện AI.</p>
+                <p className="text-[10px] text-slate-400 mt-0.5">Phiên tự mở 15 phút trước giờ học; bạn vẫn có thể mở sớm hơn.</p>
               </div>
             )}
           </div>
@@ -333,7 +334,7 @@ export function TeacherDashboard({
               <p className="text-xs text-slate-400 py-4 text-center">Chưa có buổi nào sắp tới. Lập lịch trong "Ca học của tôi".</p>
             ) : (
               upcoming.map((item, idx) => {
-                const start = new Date(item.scheduledStartAt || '')
+                const start = parseServerDate(item.scheduledStartAt || '')
                 const isToday = start.toDateString() === new Date().toDateString()
                 return (
                   <div key={item.id} className="flex items-start gap-3 py-2.5 border-b border-[#f0f4f4] last:border-0">

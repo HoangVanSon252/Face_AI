@@ -4,6 +4,7 @@ import type { User } from '../../types'
 import { httpClient } from '../../services/httpClient'
 import { useToast } from '../../components/common/Toast'
 import { SystemLogsTab } from './SystemLogsTab'
+import { parseServerDate } from '../../lib/time'
 
 /**
  * Console of the single system owner (Chủ sở hữu hệ thống): a deliberately different
@@ -42,9 +43,7 @@ const actionTone = (action: string) =>
       : /SYSTEM_|CLI_/.test(action) ? 'text-indigo-200 bg-indigo-500/10 ring-indigo-500/30'
         : 'text-slate-300 bg-slate-500/10 ring-slate-500/30'
 
-/** Server timestamps are UTC without a zone suffix. */
-const parseUtc = (value: string) => new Date(/[zZ]|[+-]\d\d:\d\d$/.test(value) ? value : `${value}Z`)
-const when = (value: string | null) => value ? parseUtc(value).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' }) : 'Chưa đăng nhập'
+const when = (value: string | null) => value ? parseServerDate(value).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' }) : 'Chưa đăng nhập'
 const describe = (entry: AuditEntry) => {
   const d = entry.details || {}
   const who = (d.username as string) || (entry.entity_id ? `#${entry.entity_id}` : '')

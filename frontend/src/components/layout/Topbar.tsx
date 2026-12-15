@@ -6,6 +6,7 @@ import { notificationService, type AppNotification } from '../../services/api'
 import { useToast } from '../common/Toast'
 import { cn } from '../../lib/utils'
 import { labelFor } from '../../lib/routes'
+import { parseServerDate } from '../../lib/time'
 
 interface TopbarProps {
   activeView: View
@@ -23,7 +24,7 @@ const AVATAR_BG: Record<Role, string> = {
 }
 
 function formatWhen(iso: string): string {
-  const d = new Date(iso)
+  const d = parseServerDate(iso)
   const time = d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
   return d.toDateString() === new Date().toDateString() ? time : `${time} ${d.toLocaleDateString('vi-VN')}`
 }

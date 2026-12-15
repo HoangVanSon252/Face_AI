@@ -238,6 +238,9 @@ def recognize_in_session(session, data: RecognitionRequest, db: Session, scanner
     if not decision.matched:
         return RecognitionResponse(matched=False, quality_score=quality, review_required=True, reason=decision.reason), None
     confidence, student_id, _runner_up = ranked
+    # Cosine of two unit vectors can land a hair above 1.0 in floating point; the
+    # column is CHECKed to [0, 1] and a violation used to surface as "already checked in".
+    confidence = min(max(float(confidence), 0.0), 1.0)
 
     already_checked_in = (
         db.query(AttendanceRecord.id)

@@ -5,7 +5,8 @@
   photos of records with a pending appeal are kept until the appeal is resolved.
 - Embeddings left on REVOKED face profiles are erased (data minimisation).
 - Refresh tokens expired for more than 30 days are purged.
-- Every few minutes: OPEN sessions whose scheduled end passed more than
+- Every minute: SCHEDULED sessions open SESSION_AUTO_OPEN_MINUTES_BEFORE their
+  start, and OPEN sessions whose scheduled end passed more than
   SESSION_AUTO_CLOSE_GRACE_MINUTES ago are closed and missing students marked
   ABSENT (a lecturer who forgets to close would otherwise block their next
   session and leave absences unrecorded).
@@ -23,21 +24,21 @@ from botocore.exceptions import ClientError
 from app.core.logging import setup_logging
 from app.database import SessionLocal
 from app.services import system_log
-from app.crud import crud_attendance
-from app.models.attendance import AppealStatusEnum, AttendanceAppeal, AttendanceRecord, AttendanceSession, SessionStatusEnum
+from app.models.attendance import AppealStatusEnum, AttendanceAppeal, AttendanceRecord
 from app.models.face import FaceEmbedding, FaceProfile, FaceProfileStatusEnum
 from app.models.token import RefreshToken
 from app.core.config import settings
+from app.services import session_scheduler
 from app.services.audit_service import write_audit_log
 from app.services.object_storage import delete_object
 
 logger = logging.getLogger("face_attendance")
 BATCH_SIZE = 500
 RUN_INTERVAL_SECONDS = 24 * 60 * 60
-AUTO_CLOSE_INTERVAL_SECONDS = 5 * 60
+AUTO_CLOSE_INTERVAL_SECONDS = 60
 
 
-def _publish_session_closed(session_ids: list[int]) -> None:
+def _publish_status(session_ids: list[int], status: str) -> None:
     """Best effort: tell open live screens over the shared Redis channel."""
     if not session_ids or not settings.REDIS_URL:
         return
@@ -48,33 +49,15 @@ def _publish_session_closed(session_ids: list[int]) -> None:
 
         client = redis.Redis.from_url(settings.REDIS_URL)
         for session_id in session_ids:
-            client.publish(CHANNEL, json.dumps({"session_id": session_id, "event": "session_status", "payload": {"status": "CLOSED"}}))
+            client.publish(CHANNEL, json.dumps({"session_id": session_id, "event": "session_status", "payload": {"status": status}}))
         client.close()
-    except Exception:  # noqa: BLE001 - the close itself is already committed
-        logger.warning("auto_close_publish_failed", extra={"session_ids": session_ids})
+    except Exception:  # noqa: BLE001 - the change itself is already committed
+        logger.warning("session_status_publish_failed", extra={"session_ids": session_ids})
 
 
 def auto_close_expired_sessions(db, now: datetime) -> int:
-    cutoff = now - timedelta(minutes=settings.SESSION_AUTO_CLOSE_GRACE_MINUTES)
-    sessions = (
-        db.query(AttendanceSession)
-        .filter(AttendanceSession.status == SessionStatusEnum.OPEN, AttendanceSession.scheduled_end_at < cutoff)
-        .all()
-    )
-    closed: list[int] = []
-    for session in sessions:
-        session.status = SessionStatusEnum.CLOSED
-        session.closed_at = now
-        absent = crud_attendance.mark_missing_as_absent(db, session)
-        write_audit_log(
-            db, action="SESSION_AUTO_CLOSED", entity_type="ATTENDANCE_SESSION", entity_id=session.id,
-            details={"absent_marked": absent, "scheduled_end_at": session.scheduled_end_at.isoformat()},
-        )
-        db.commit()
-        closed.append(session.id)
-    _publish_session_closed(closed)
-    if closed:
-        logger.info("sessions_auto_closed", extra={"session_ids": closed})
+    closed = session_scheduler.close_expired_sessions(db, now)
+    _publish_status(closed, "CLOSED")
     return len(closed)
 
 
@@ -153,12 +136,16 @@ def run_once() -> dict[str, int]:
         db.close()
 
 
-def run_auto_close() -> int:
+def run_auto_close() -> dict[str, int]:
+    """Open sessions that are due, close those that ran over (see session_scheduler)."""
     db = SessionLocal()
     try:
-        return auto_close_expired_sessions(db, datetime.utcnow())
+        result = session_scheduler.tick(db, datetime.utcnow())
     finally:
         db.close()
+    _publish_status(result["opened"], "OPEN")
+    _publish_status(result["closed"], "CLOSED")
+    return {"sessions_opened": len(result["opened"]), "sessions_closed": len(result["closed"])}
 
 
 def main() -> None:
@@ -169,10 +156,10 @@ def main() -> None:
     last_retention = 0.0
     while True:
         try:
-            closed = run_auto_close()
-            system_log.record_job("auto_close_sessions", True, {"sessions_closed": closed})
-            if closed:
-                print({"sessions_auto_closed": closed}, flush=True)
+            changed = run_auto_close()
+            system_log.record_job("auto_close_sessions", True, changed)
+            if any(changed.values()):
+                print(changed, flush=True)
         except Exception as exc:
             system_log.record_job("auto_close_sessions", False, error=system_log.format_exception(exc))
             logger.exception("auto_close_failed")

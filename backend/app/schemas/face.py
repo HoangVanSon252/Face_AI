@@ -3,6 +3,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.face import FaceProfileStatusEnum
+from app.schemas.common import UTCDateTime
 
 
 # ~3MB Base64 ≈ 2,2MB ảnh; khớp giới hạn của ai_service.
@@ -34,8 +35,8 @@ class FaceProfileResponse(BaseModel):
     model_name: str
     model_version: str
     embedding_dimension: int
-    consent_at: datetime
-    activated_at: datetime | None
+    consent_at: UTCDateTime
+    activated_at: UTCDateTime | None
 
     model_config = ConfigDict(from_attributes=True)
 

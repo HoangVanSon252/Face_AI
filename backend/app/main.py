@@ -1,4 +1,5 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from app.database import Base, engine
 from fastapi import FastAPI, HTTPException
@@ -16,6 +17,7 @@ from app.core.logging import setup_logging
 from app.services.realtime import realtime_service
 from app.services.ai_client import close_client
 from app.services.object_storage import ensure_bucket
+from app.services import session_scheduler
 
 setup_logging()
 
@@ -25,9 +27,19 @@ async def lifespan(_: FastAPI):
     # Ensure the private evidence bucket exists before recognition requests arrive.
     ensure_bucket()
     await realtime_service.start()
+    # Timetable sessions open 15 min before class and close after their grace period
+    # without anyone pressing a button (see services/session_scheduler.py).
+    scheduler = (
+        asyncio.create_task(session_scheduler.run_forever(settings.SESSION_SCHEDULER_INTERVAL_SECONDS))
+        if settings.SESSION_SCHEDULER_ENABLED else None
+    )
     try:
         yield
     finally:
+        if scheduler is not None:
+            scheduler.cancel()
+            with suppress(asyncio.CancelledError):
+                await scheduler
         await realtime_service.stop()
         close_client()
         engine.dispose()

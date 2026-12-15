@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.attendance import (
     AppealStatusEnum,
@@ -10,6 +10,7 @@ from app.models.attendance import (
     SessionStatusEnum,
     VerificationMethodEnum,
 )
+from app.schemas.common import UTCDateTime
 
 
 def _to_naive_utc(value):
@@ -29,9 +30,9 @@ def _to_naive_utc(value):
 class AttendanceSessionCreate(BaseModel):
     session_no: int | None = Field(default=None, ge=1)
     title: str | None = Field(default=None, max_length=200)
-    scheduled_start_at: datetime
-    scheduled_end_at: datetime
-    late_after_at: datetime
+    scheduled_start_at: UTCDateTime
+    scheduled_end_at: UTCDateTime
+    late_after_at: UTCDateTime
 
     @field_validator("scheduled_start_at", "scheduled_end_at", "late_after_at", mode="before")
     @classmethod
@@ -60,9 +61,9 @@ class AttendanceSessionCreate(BaseModel):
 
 class AttendanceSessionUpdate(BaseModel):
     title: str | None = Field(default=None, max_length=200)
-    scheduled_start_at: datetime | None = None
-    scheduled_end_at: datetime | None = None
-    late_after_at: datetime | None = None
+    scheduled_start_at: UTCDateTime | None = None
+    scheduled_end_at: UTCDateTime | None = None
+    late_after_at: UTCDateTime | None = None
 
     @field_validator("scheduled_start_at", "scheduled_end_at", "late_after_at", mode="before")
     @classmethod
@@ -94,26 +95,20 @@ class AttendanceSessionResponse(BaseModel):
     section_id: int
     session_no: int
     title: str | None
-    scheduled_start_at: datetime
-    scheduled_end_at: datetime
-    late_after_at: datetime
-    opened_at: datetime | None
-    closed_at: datetime | None
+    scheduled_start_at: UTCDateTime
+    scheduled_end_at: UTCDateTime
+    late_after_at: UTCDateTime
+    opened_at: UTCDateTime | None
+    closed_at: UTCDateTime | None
     status: SessionStatusEnum
     created_by: int
-
-    @field_serializer("scheduled_start_at", "scheduled_end_at", "late_after_at", "opened_at", "closed_at")
-    def serialize_dt(self, dt: datetime | None) -> str | None:
-        if dt is None:
-            return None
-        return dt.isoformat() + "Z"
 
     model_config = ConfigDict(from_attributes=True)
 
 
 class ManualCheckInCreate(BaseModel):
     student_id: int
-    check_in_at: datetime | None = None
+    check_in_at: UTCDateTime | None = None
     # None = decided by the server clock (present / late). After the session is
     # closed the lecturer must state the status explicitly.
     status: AttendanceStatusEnum | None = None
@@ -126,19 +121,13 @@ class AttendanceRecordResponse(BaseModel):
     student_id: int
     status: AttendanceStatusEnum
     verification_method: VerificationMethodEnum
-    check_in_at: datetime | None
+    check_in_at: UTCDateTime | None
     confidence_score: Decimal | None
     liveness_score: Decimal | None
     review_status: ReviewStatusEnum
     reviewed_by: int | None
-    reviewed_at: datetime | None
+    reviewed_at: UTCDateTime | None
     note: str | None
-
-    @field_serializer("check_in_at", "reviewed_at")
-    def serialize_record_dt(self, dt: datetime | None) -> str | None:
-        if dt is None:
-            return None
-        return dt.isoformat() + "Z"
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -173,8 +162,8 @@ class AppealResponse(BaseModel):
     status: AppealStatusEnum
     resolved_by: int | None
     resolution_note: str | None
-    created_at: datetime
-    resolved_at: datetime | None
+    created_at: UTCDateTime
+    resolved_at: UTCDateTime | None
 
     model_config = ConfigDict(from_attributes=True)
 

@@ -22,8 +22,9 @@ TIME_SLOTS: dict[int, TimeSlot] = {
 # Python weekday numbers: 0 = Monday ... 6 = Sunday.
 WEEKDAY_LABELS = ["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật"]
 
-# Late after this many minutes from the slot start, unless a session says otherwise.
-DEFAULT_LATE_MINUTES = 15
+# Late when checking in more than this many minutes after the slot start, unless a
+# session says otherwise (arriving any time from the auto-open, 15 min before, is on time).
+DEFAULT_LATE_MINUTES = 5
 
 
 def slot_label(weekday: int | None, slot: int | None) -> str | None:

@@ -2,6 +2,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from typing import Optional, List
 from datetime import date, datetime
 from app.models.course import SemesterStatusEnum, SectionStatusEnum, EnrollmentStatusEnum
+from app.schemas.common import UTCDateTime
 
 # ==================== SEMESTER ====================
 class SemesterCreate(BaseModel):
@@ -76,6 +77,6 @@ class EnrollmentResponse(BaseModel):
     section_id: int
     student_id: int
     status: EnrollmentStatusEnum
-    enrolled_at: datetime
+    enrolled_at: UTCDateTime
     
     model_config = ConfigDict(from_attributes=True)

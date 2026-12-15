@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ScanFace, WifiOff, Lock, BatteryLow, CheckCircle2, AlertTriangle, XCircle, Clock } from 'lucide-react'
 import { WebcamCapture, type FaceOverlayStatus } from '../../components/attendance/WebcamCapture'
+import { parseServerDate } from '../../lib/time'
 
 /**
  * Room scanner (kiosk) for a phone fixed in a classroom. It never signs in as a
@@ -17,7 +18,7 @@ const RESULT_MS = 3000
 const FAIL_MS = 2200
 
 interface DeviceInfo { id: number; name: string; room: string }
-interface SessionInfo { id: number; title: string; section_code: string; course_name: string; start: string | null; end: string | null; late_after: string | null }
+interface SessionInfo { id: number; title: string; section_code: string; course_name: string; start: string | null; end: string | null; late_after: string | null; opens_at?: string | null }
 interface KioskState { device: DeviceInfo; server_time: string; session: SessionInfo | null; upcoming: SessionInfo | null }
 interface ScanResult { result: 'ok' | 'review' | 'already' | 'unmatched' | 'retry' | 'idle'; message?: string; name?: string; student_code?: string; status?: string; time?: string | null }
 
@@ -41,7 +42,7 @@ async function kiosk<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 const hhmm = (iso: string | null | undefined) =>
-  iso ? new Date(iso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : ''
+  iso ? parseServerDate(iso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : ''
 
 // Short tones: no audio files, works offline. The context is unlocked by the first tap.
 let audio: AudioContext | null = null
@@ -303,6 +304,7 @@ function ScannerScreen({ onUnpaired }: { onUnpaired: () => void }) {
             <p className="mt-3 max-w-sm text-sm text-slate-400">
               Buổi tiếp theo: <b className="text-slate-200">{state.upcoming.course_name}</b> · {state.upcoming.section_code}
               <br />{hhmm(state.upcoming.start)} – {hhmm(state.upcoming.end)}
+              {state.upcoming.opens_at && <><br />Tự mở điểm danh lúc <b className="text-slate-200">{hhmm(state.upcoming.opens_at)}</b></>}
             </p>
           )}
         </div>

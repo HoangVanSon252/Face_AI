@@ -26,6 +26,7 @@ from app.services.audit_service import write_audit_log
 from app.services import ai_client, object_storage, system_log, token_store
 from app.services.realtime import realtime_service
 from app.core.config import settings
+from app.schemas.common import UTCDateTime
 
 router = APIRouter()
 require_owner = Depends(require_role([RoleEnum.OWNER.value]))
@@ -40,8 +41,8 @@ class AdminAccount(BaseModel):
     email: EmailStr
     full_name: str
     status: UserStatusEnum
-    created_at: datetime
-    last_login_at: datetime | None = None
+    created_at: UTCDateTime
+    last_login_at: UTCDateTime | None = None
     model_config = ConfigDict(from_attributes=True)
 
 

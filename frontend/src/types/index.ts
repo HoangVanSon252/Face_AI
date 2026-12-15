@@ -93,7 +93,7 @@ export interface AttendanceSession {
   room: string
   startTime: string
   endTime: string
-  lateAfter: string // e.g. "08:15"
+  lateAfter: string // e.g. "08:05"
   scheduledStartAt?: string // ISO UTC string
   scheduledEndAt?: string // ISO UTC string
   lateAfterAt?: string // ISO UTC string

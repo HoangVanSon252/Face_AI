@@ -4,6 +4,7 @@ import type { AttendanceLog, AttendanceSession, Role, User } from '../../types'
 import { attendanceService, sessionService } from '../../services/api'
 import { useToast } from '../../components/common/Toast'
 import { cn } from '../../lib/utils'
+import { parseServerDate } from '../../lib/time'
 
 interface Props {
   role: Role
@@ -75,7 +76,7 @@ export function ScheduleView({ role, currentUser, onOpenLive }: Props) {
   const today = new Date()
   const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart])
   const byDay = useMemo(() => days.map((day) => sessions
-    .filter((s) => s.scheduledStartAt && sameDay(new Date(s.scheduledStartAt), day))
+    .filter((s) => s.scheduledStartAt && sameDay(parseServerDate(s.scheduledStartAt), day))
     .sort((a, b) => (a.scheduledStartAt || '').localeCompare(b.scheduledStartAt || ''))), [days, sessions])
   const weekCount = byDay.reduce((n, list) => n + list.filter((s) => s.status !== 'cancelled').length, 0)
   const live = sessions.filter((s) => s.status === 'active')

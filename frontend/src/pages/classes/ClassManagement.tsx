@@ -8,6 +8,7 @@ import { Modal } from '../../components/common/Modal'
 import { ConfirmModal } from '../../components/common/ConfirmModal'
 import { useToast } from '../../components/common/Toast'
 import { SessionAttendanceEditor } from '../teaching/SessionAttendanceEditor'
+import { parseServerDate } from '../../lib/time'
 
 interface Props { mode?: 'subjects' | 'sections'; role: Role; currentUser: User; onStartAttendance?: (classId: string, session?: AttendanceSession) => void; onOpenClassRoster?: (classItem: ClassItem) => void }
 interface Semester { id: number; code: string; name: string; start_date: string; end_date: string; status: 'PLANNED'|'ACTIVE'|'CLOSED' }
@@ -319,11 +320,11 @@ export function ClassManagement({ role, onStartAttendance, mode = 'subjects' }: 
   const liveSlot = slots.find(t => now >= atTime(now, t.start) && now < atTime(now, t.end))?.slot ?? null
   const bandOf = (hour: number) => (hour < 12 ? 1 : hour < 17 ? 2 : 3)
   // Make-up sessions held outside a ca's fixed day/slot still show up on the real date.
-  const makeUps = (d: Date, slot: number, regular: ClassItem[]) => semesterSections.filter(s => !regular.includes(s) && allSessions.some(x => x.section_id === s.id && x.status !== 'CANCELLED' && dayKey(new Date(x.scheduled_start_at)) === dayKey(d) && bandOf(new Date(x.scheduled_start_at).getHours()) === slot))
-  const sessionOn = (sectionId: number, d: Date) => allSessions.find(x => x.section_id === sectionId && dayKey(new Date(x.scheduled_start_at)) === dayKey(d))
+  const makeUps = (d: Date, slot: number, regular: ClassItem[]) => semesterSections.filter(s => !regular.includes(s) && allSessions.some(x => x.section_id === s.id && x.status !== 'CANCELLED' && dayKey(parseServerDate(x.scheduled_start_at)) === dayKey(d) && bandOf(parseServerDate(x.scheduled_start_at).getHours()) === slot))
+  const sessionOn = (sectionId: number, d: Date) => allSessions.find(x => x.section_id === sectionId && dayKey(parseServerDate(x.scheduled_start_at)) === dayKey(d))
   const sessionState = (x: SessionLite | undefined, d: Date): { label: string; cls: string; pulse?: boolean } => {
     if (!x) return dayKey(d) < todayKey ? { label: 'Không có buổi', cls: 'bg-slate-100 text-slate-500' } : { label: 'Chưa có buổi', cls: 'bg-slate-100 text-slate-500' }
-    const start = new Date(x.scheduled_start_at); const end = new Date(x.scheduled_end_at)
+    const start = parseServerDate(x.scheduled_start_at); const end = parseServerDate(x.scheduled_end_at)
     if (x.status === 'CANCELLED') return { label: 'Nghỉ', cls: 'bg-slate-200 text-slate-600' }
     if (x.status === 'OPEN') return { label: 'Đang điểm danh', cls: 'bg-emerald-600 text-white', pulse: true }
     if (x.status === 'CLOSED') return { label: 'Đã học', cls: 'bg-slate-100 text-slate-600' }
@@ -337,7 +338,7 @@ export function ClassManagement({ role, onStartAttendance, mode = 'subjects' }: 
     <span className="block font-mono text-[13px] font-bold text-slate-900">{s.classId}</span>
     <span className="mt-0.5 block truncate text-slate-600">{s.teacherName}</span>
     <span className="mt-1 flex items-center justify-between gap-1 text-slate-500"><span className="truncate">{s.room || 'Chưa có phòng'}</span><span className={`shrink-0 rounded px-1.5 py-0.5 font-semibold ${s.studentCount ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>{s.studentCount} SV</span></span>
-    {st && <span className={`mt-1.5 flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold ${st.cls}`}>{st.pulse && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white"/>}{st.label}{x && (hhmm(new Date(x.scheduled_start_at)) !== slotOf(s.slot)?.start) && <span className="ml-auto font-normal opacity-80">{hhmm(new Date(x.scheduled_start_at))}</span>}</span>}
+    {st && <span className={`mt-1.5 flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold ${st.cls}`}>{st.pulse && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white"/>}{st.label}{x && (hhmm(parseServerDate(x.scheduled_start_at)) !== slotOf(s.slot)?.start) && <span className="ml-auto font-normal opacity-80">{hhmm(parseServerDate(x.scheduled_start_at))}</span>}</span>}
   </button> }
 
   return <div className="space-y-5">
@@ -417,7 +418,7 @@ function SectionDetail({ sectionId, isAdmin, isTeacher, teachers, adminClasses, 
   const [editWeekday, setEditWeekday] = useState<number | null>(null); const [editSlot, setEditSlot] = useState<number | null>(null)
   const [confirmRegenerate, setConfirmRegenerate] = useState(false)
   const [sessionForm, setSessionForm] = useState<{ editing: OverviewSession | null } | null>(null)
-  const [title, setTitle] = useState(''); const [day, setDay] = useState(''); const [sStart, setSStart] = useState('07:00'); const [sEnd, setSEnd] = useState('10:00'); const [late, setLate] = useState('15')
+  const [title, setTitle] = useState(''); const [day, setDay] = useState(''); const [sStart, setSStart] = useState('07:00'); const [sEnd, setSEnd] = useState('10:00'); const [late, setLate] = useState('5')
   const [toDelete, setToDelete] = useState<OverviewSession | null>(null)
   const error = (e: unknown, fallback: string) => showToast(errorText(e, fallback), 'error')
 
@@ -444,7 +445,7 @@ function SectionDetail({ sectionId, isAdmin, isTeacher, teachers, adminClasses, 
   const average = avgRate(allStudents)
   const flagged = allStudents.filter(s => s.attendance.rate !== null && s.attendance.rate < WARN_RATE).length
   const todayKey = dayKey(new Date())
-  const today = data.sessions.find(s => dayKey(new Date(s.scheduled_start_at)) === todayKey && (s.status === 'SCHEDULED' || s.status === 'OPEN'))
+  const today = data.sessions.find(s => dayKey(parseServerDate(s.scheduled_start_at)) === todayKey && (s.status === 'SCHEDULED' || s.status === 'OPEN'))
   const slotInfo = slots.find(x => x.slot === data.slot)
 
   const openEdit = () => { setCode(data.section_code); setRoom(data.room || ''); setLecturerId(data.lecturer.id); setEditWeekday(data.weekday); setEditSlot(data.slot); setShowEdit(true) }
@@ -468,15 +469,15 @@ function SectionDetail({ sectionId, isAdmin, isTeacher, teachers, adminClasses, 
   const regenerate = async () => {
     if (data.weekday === null || !slotInfo) return
     try {
-      const created = await sessionService.generateSemesterSessions(sectionId, { daysOfWeek: [data.weekday], startTime: slotInfo.start, endTime: slotInfo.end, lateMinutes: 15, startDate: data.semester.start_date, endDate: data.semester.end_date })
+      const created = await sessionService.generateSemesterSessions(sectionId, { daysOfWeek: [data.weekday], startTime: slotInfo.start, endTime: slotInfo.end, lateMinutes: 5, startDate: data.semester.start_date, endDate: data.semester.end_date })
       setConfirmRegenerate(false); await Promise.all([reload(), onChanged()]); showToast(`Đã xếp lại ${created.length} buổi theo ca. Buổi đã học được giữ nguyên.`, 'success')
     } catch (e) { setConfirmRegenerate(false); error(e, 'Không thể xếp lại lịch') }
   }
   const openSessionForm = (item?: OverviewSession) => {
-    const s = item ? new Date(item.scheduled_start_at) : null
+    const s = item ? parseServerDate(item.scheduled_start_at) : null
     setTitle(item?.title || ''); setDay(s ? dayKey(s) : dayKey(new Date()))
-    setSStart(s ? hhmm(s) : slotInfo?.start || '07:00'); setSEnd(item ? hhmm(new Date(item.scheduled_end_at)) : slotInfo?.end || '10:00')
-    setLate(item ? String(Math.round((new Date(item.late_after_at).getTime() - new Date(item.scheduled_start_at).getTime()) / 60000)) : '15')
+    setSStart(s ? hhmm(s) : slotInfo?.start || '07:00'); setSEnd(item ? hhmm(parseServerDate(item.scheduled_end_at)) : slotInfo?.end || '10:00')
+    setLate(item ? String(Math.round((parseServerDate(item.late_after_at).getTime() - parseServerDate(item.scheduled_start_at).getTime()) / 60000)) : '5')
     setSessionForm({ editing: item || null })
   }
   const saveSession = async (e: React.FormEvent) => {
@@ -600,7 +601,7 @@ function SectionDetail({ sectionId, isAdmin, isTeacher, teachers, adminClasses, 
       <div className="mt-4 overflow-x-auto">
         <table className="w-full min-w-[560px] text-sm">
           <thead><tr className="border-b text-left text-xs uppercase text-slate-500"><th className="py-2">#</th><th>Buổi</th><th>Ngày</th><th>Giờ</th><th>Trạng thái</th><th className="text-right">Thao tác</th></tr></thead>
-          <tbody className="divide-y">{data.sessions.map(s => { const st = new Date(s.scheduled_start_at); const en = new Date(s.scheduled_end_at); const isToday = dayKey(st) === todayKey; return <tr key={s.id} className={isToday ? 'bg-teal-50/50' : 'hover:bg-slate-50'}>
+          <tbody className="divide-y">{data.sessions.map(s => { const st = parseServerDate(s.scheduled_start_at); const en = parseServerDate(s.scheduled_end_at); const isToday = dayKey(st) === todayKey; return <tr key={s.id} className={isToday ? 'bg-teal-50/50' : 'hover:bg-slate-50'}>
             <td className="py-2.5 text-slate-500">{s.session_no}</td>
             <td className="font-semibold">{s.title || `Buổi ${s.session_no}`}</td>
             <td>{WEEKDAY_LABELS[st.getDay()]}, {st.toLocaleDateString('vi-VN')}</td>

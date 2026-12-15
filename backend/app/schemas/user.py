@@ -4,6 +4,7 @@ from typing import Optional
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 from app.models.user import RoleEnum, UserStatusEnum
+from app.schemas.common import UTCDateTime
 
 
 class StudentProfileCreate(BaseModel):
@@ -70,9 +71,9 @@ class UserResponse(BaseModel):
 
 class AdminUserResponse(UserResponse):
     username: str
-    created_at: datetime
-    updated_at: datetime
-    last_login_at: Optional[datetime] = None
+    created_at: UTCDateTime
+    updated_at: UTCDateTime
+    last_login_at: UTCDateTime | None = None
 
 
 class AdminUserUpdate(BaseModel):

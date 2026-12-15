@@ -17,6 +17,7 @@ import {
   removeStoredToken,
 } from './httpClient'
 import { adminUserService } from './adminUsers'
+import { parseServerDate } from '../lib/time'
 
 // ─── Backend DTO Interfaces ──────────────────────────────────
 interface BackendUserResponse {
@@ -563,7 +564,7 @@ function mapBackendSessionToFrontend(
   const creator = usersRes.find((u) => u.id === s.created_by)
   const formatTime = (iso: string) => {
     if (!iso) return ''
-    const d = new Date(iso)
+    const d = parseServerDate(iso)
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
   }
 
@@ -592,7 +593,7 @@ function mapBackendSessionToFrontend(
     room: cls?.room || 'Phòng A-301',
     startTime: formatTime(s.scheduled_start_at) || '08:00',
     endTime: formatTime(s.scheduled_end_at) || '10:00',
-    lateAfter: formatTime(s.late_after_at) || '08:15',
+    lateAfter: formatTime(s.late_after_at) || '08:05',
     scheduledStartAt: s.scheduled_start_at,
     scheduledEndAt: s.scheduled_end_at,
     lateAfterAt: s.late_after_at,
@@ -727,7 +728,7 @@ export const sessionService = {
         days_of_week: data.daysOfWeek,
         start_time: data.startTime,
         end_time: data.endTime,
-        late_minutes: data.lateMinutes ?? 15,
+        late_minutes: data.lateMinutes ?? 5,
         start_date: data.startDate,
         end_date: data.endDate,
         total_sessions: data.totalSessions,
@@ -782,7 +783,7 @@ export const sessionService = {
 
     const startLocal = new Date(`${localDateStr}T${data.startTime || '08:00'}:00`)
     const endLocal = new Date(`${localDateStr}T${data.endTime || '10:00'}:00`)
-    const lateLocal = new Date(`${localDateStr}T${data.lateAfter || '08:15'}:00`)
+    const lateLocal = new Date(`${localDateStr}T${data.lateAfter || '08:05'}:00`)
     // A session that runs past midnight (22:30 → 00:30) ends on the next day.
     if (endLocal <= startLocal) endLocal.setDate(endLocal.getDate() + 1)
     if (lateLocal < startLocal) lateLocal.setDate(lateLocal.getDate() + 1)
@@ -875,7 +876,7 @@ export const attendanceService = {
         const currentSession = sessions.find((s) => s.id === r.session_id)
         const formatTime = (iso?: string) => {
           if (!iso) return 'Chưa ghi nhận'
-          const d = new Date(iso)
+          const d = parseServerDate(iso)
           return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`
         }
 
@@ -894,7 +895,7 @@ export const attendanceService = {
 
         let lateMinutes: number | undefined = undefined
         if (r.status === 'LATE' && r.check_in_at && currentSession?.lateAfterAt) {
-          const diffMs = new Date(r.check_in_at).getTime() - new Date(currentSession.lateAfterAt).getTime()
+          const diffMs = parseServerDate(r.check_in_at).getTime() - parseServerDate(currentSession.lateAfterAt).getTime()
           if (diffMs > 0) {
             lateMinutes = Math.max(1, Math.round(diffMs / 60000))
           }
@@ -933,7 +934,7 @@ export const attendanceService = {
         const currentSession = sessions.find((s) => s.id === r.session_id)
         let lateMinutes: number | undefined = undefined
         if (r.status === 'LATE' && r.check_in_at && currentSession?.lateAfterAt) {
-          const diffMs = new Date(r.check_in_at).getTime() - new Date(currentSession.lateAfterAt).getTime()
+          const diffMs = parseServerDate(r.check_in_at).getTime() - parseServerDate(currentSession.lateAfterAt).getTime()
           if (diffMs > 0) {
             lateMinutes = Math.max(1, Math.round(diffMs / 60000))
           }
@@ -944,7 +945,7 @@ export const attendanceService = {
           classId: classes.find((c) => c.id === currentSession?.sectionId)?.classId || `SESSION-${r.session_id}`,
           studentId: _studentId,
           studentName: _studentId,
-          checkInTime: r.check_in_at ? new Date(r.check_in_at).toLocaleTimeString('vi-VN') : 'Chưa ghi nhận',
+          checkInTime: r.check_in_at ? parseServerDate(r.check_in_at).toLocaleTimeString('vi-VN') : 'Chưa ghi nhận',
           confidenceScore: r.confidence_score == null ? 0 : Number(r.confidence_score) * 100,
           status: (r.status.toLowerCase() as 'present' | 'late' | 'absent') || 'present',
           lateMinutes,
@@ -1200,7 +1201,7 @@ export const auditService = {
       if (!Array.isArray(logs)) return []
 
       return logs.map((item) => {
-        const d = new Date(item.created_at)
+        const d = parseServerDate(item.created_at)
         const timeStr = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
         const actionLower = (item.action || '').toLowerCase()
         const tone: 'teal' | 'amber' | 'coral' | 'blue' =

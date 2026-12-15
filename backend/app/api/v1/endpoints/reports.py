@@ -1,6 +1,6 @@
 import csv
 from io import StringIO
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
@@ -55,14 +55,14 @@ def export_session_csv(
     records, _ = crud_attendance.list_records(db, session_id, None, 1, settings.REPORT_MAX_ROWS)
     output = StringIO()
     writer = csv.writer(output)
-    writer.writerow(["record_id", "student_id", "status", "method", "check_in_at", "review_status", "note"])
+    writer.writerow(["record_id", "student_id", "status", "method", f"check_in_local (UTC{settings.APP_UTC_OFFSET_MINUTES / 60:+g})", "review_status", "note"])
     for record in records:
         writer.writerow([
             record.id,
             record.student_id,
             record.status.value,
             record.verification_method.value,
-            record.check_in_at.isoformat() if record.check_in_at else "",
+            (record.check_in_at + timedelta(minutes=settings.APP_UTC_OFFSET_MINUTES)).strftime("%Y-%m-%d %H:%M:%S") if record.check_in_at else "",
             record.review_status.value,
             record.note or "",
         ])

@@ -16,6 +16,7 @@ from app.schemas.attendance import (
     AttendanceSessionUpdate,
 )
 from app.core.config import settings
+from app.core.time_slots import DEFAULT_LATE_MINUTES
 from app.services import notifications
 from app.services.audit_service import write_audit_log
 from app.services.realtime import realtime_service
@@ -44,7 +45,7 @@ class SemesterScheduleBatchCreate(BaseModel):
     days_of_week: list[int] = Field(..., description="0=Monday, 1=Tuesday, ..., 6=Sunday")
     start_time: str = Field(..., description="HH:MM e.g. 08:00")
     end_time: str = Field(..., description="HH:MM e.g. 10:00")
-    late_minutes: int = Field(default=15, ge=0, le=120)
+    late_minutes: int = Field(default=DEFAULT_LATE_MINUTES, ge=0, le=120)
     start_date: str = Field(..., description="YYYY-MM-DD")
     end_date: str = Field(..., description="YYYY-MM-DD")
     total_sessions: int | None = Field(default=None, ge=1, le=50)

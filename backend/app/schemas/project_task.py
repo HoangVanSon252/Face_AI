@@ -2,6 +2,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.project_task import ProjectTaskPriorityEnum, ProjectTaskStatusEnum
+from app.schemas.common import UTCDateTime
 
 
 class ProjectTaskCreate(BaseModel):
@@ -25,6 +26,7 @@ class ProjectTaskResponse(ProjectTaskCreate):
     id: int
     status: ProjectTaskStatusEnum
     created_by_user_id: int | None
-    created_at: datetime
-    updated_at: datetime
+    due_date: UTCDateTime | None = None
+    created_at: UTCDateTime
+    updated_at: UTCDateTime
     model_config = ConfigDict(from_attributes=True)

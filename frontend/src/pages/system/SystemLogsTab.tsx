@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
 import { AlertOctagon, AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Clock, Pause, RefreshCw, Search, Server, X } from 'lucide-react'
 import { httpClient } from '../../services/httpClient'
+import { parseServerDate } from '../../lib/time'
 
 /**
  * Technical log for the system owner: is every part of the system up, which API calls
@@ -27,7 +28,7 @@ const JOB_LABELS: Record<string, string> = { auto_close_sessions: 'Tự đóng p
 const SUMMARY_LABELS: Record<string, string> = { sessions_closed: 'phiên đã đóng', evidence_purged: 'ảnh minh chứng đã xóa', revoked_embeddings_erased: 'dữ liệu khuôn mặt đã xóa', refresh_tokens_purged: 'token hết hạn đã xóa' }
 
 const fmt = (iso: string | null, withDate = true) => iso
-  ? new Date(iso).toLocaleString('vi-VN', withDate ? { hour: '2-digit', minute: '2-digit', second: '2-digit', day: '2-digit', month: '2-digit' } : { hour: '2-digit', minute: '2-digit' })
+  ? parseServerDate(iso).toLocaleString('vi-VN', withDate ? { hour: '2-digit', minute: '2-digit', second: '2-digit', day: '2-digit', month: '2-digit' } : { hour: '2-digit', minute: '2-digit' })
   : '—'
 const pct = (v: number | null) => v === null ? '—' : `${(v * 100).toFixed(1)}%`
 const ms = (v: number | null) => v === null ? '—' : v >= 1000 ? `${(v / 1000).toFixed(2)} s` : `${Math.round(v)} ms`
@@ -58,7 +59,7 @@ function Timeline({ data }: { data: Summary['timeline'] }) {
         </div>
       })}
       {hover !== null && (() => { const b = data[hover]; const left = Math.min(Math.max((hover + 0.5) / data.length * 100, 12), 88); return <div className="pointer-events-none absolute -top-2 z-10 -translate-x-1/2 -translate-y-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-xs shadow-xl" style={{ left: `${left}%` }}>
-        <p className="mb-1 font-semibold text-white">{fmt(b.hour, false)} · {new Date(b.hour).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })}</p>
+        <p className="mb-1 font-semibold text-white">{fmt(b.hour, false)} · {parseServerDate(b.hour).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })}</p>
         {ORDER.map(k => <p key={k} className="flex items-center justify-between gap-4 text-slate-300"><span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-sm" style={{ background: OUTCOME[k].color }} />{OUTCOME[k].short}</span><b className="text-white">{b[k]}</b></p>)}
       </div> })()}
     </div>

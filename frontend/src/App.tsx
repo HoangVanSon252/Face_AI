@@ -34,6 +34,7 @@ import { AccountView } from './pages/account/AccountView'
 import { userWsClient } from './websocket/userWs'
 import { KioskApp } from './pages/kiosk/KioskApp'
 import { ScannerDevicesView } from './pages/admin/ScannerDevicesView'
+import { parseServerDate } from './lib/time'
 
 export default function App() {
   const { pathname } = useLocation()
@@ -81,7 +82,7 @@ function MainApp() {
   })
   const [quickLateAfter, setQuickLateAfter] = useState(() => {
     const d = new Date()
-    const m = d.getMinutes() + 15
+    const m = d.getMinutes() + 5
     const h = (d.getHours() + Math.floor(m / 60)) % 24
     return `${String(h).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
   })
@@ -366,7 +367,7 @@ function MainApp() {
 
   const todayKey = now.toDateString()
   const todaySessions = allSessions
-    .filter((s) => s.scheduledStartAt && new Date(s.scheduledStartAt).toDateString() === todayKey && s.status === 'scheduled')
+    .filter((s) => s.scheduledStartAt && parseServerDate(s.scheduledStartAt).toDateString() === todayKey && s.status === 'scheduled')
     .sort((a, b) => (a.scheduledStartAt || '').localeCompare(b.scheduledStartAt || ''))
   // These pages carry their own heading.
   const ownHeading = ['Học kỳ', 'Lịch học', 'Môn học', 'Ca học', 'Lớp học', 'Chi tiết phiên điểm danh', 'Duyệt điểm danh', 'Cảnh báo chuyên cần', 'Thiết bị điểm danh'].includes(activeView)

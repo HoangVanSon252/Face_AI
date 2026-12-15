@@ -28,6 +28,7 @@ import { WebcamCapture, type WebcamCaptureHandle } from '../../components/attend
 import { useToast } from '../../components/common/Toast'
 import { ConfirmModal } from '../../components/common/ConfirmModal'
 import { cn } from '../../lib/utils'
+import { parseServerDate } from '../../lib/time'
 
 interface FaceRegistrationViewProps {
   role: Role
@@ -899,7 +900,7 @@ export function FaceRegistrationView({
                       <Calendar size={14} className="text-teal-600" /> Kích hoạt lúc:
                     </span>
                     <span className="font-medium text-slate-600">
-                      {profileData.activated_at ? new Date(profileData.activated_at).toLocaleString('vi-VN') : 'Đã kích hoạt'}
+                      {profileData.activated_at ? parseServerDate(profileData.activated_at).toLocaleString('vi-VN') : 'Đã kích hoạt'}
                     </span>
                   </div>
                 </div>
@@ -908,7 +909,7 @@ export function FaceRegistrationView({
                   <p className="font-semibold text-slate-800 mb-1 flex items-center gap-1.5">
                     <Sparkles size={14} className="text-teal-600" /> Tự động điểm danh thông minh:
                   </p>
-                  Khi giảng viên mở phiên điểm danh lớp học, bạn chỉ cần xuất hiện trước camera điểm danh để được nhận diện tức thì trong &lt; 0.5 giây.
+                  Phiên điểm danh tự mở 15 phút trước giờ học (đến muộn quá 5 phút tính là đi trễ). Bạn chỉ cần xuất hiện trước camera của phòng học để được nhận diện tức thì trong &lt; 0.5 giây.
                 </div>
               </div>
             ) : (

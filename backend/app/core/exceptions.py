@@ -6,6 +6,7 @@ from fastapi import Request, status
 from datetime import datetime
 
 from app.core.user_messages import to_user_message
+from app.schemas.common import utc_iso
 
 # Vietnamese labels for the form fields users actually type into.
 FIELD_LABELS = {
@@ -68,7 +69,7 @@ def setup_exception_handler(app):
                 "message": message,
                 "data": None,
                 "error": exc.error,
-                "time_stamp": datetime.now().isoformat()
+                "time_stamp": utc_iso(datetime.utcnow())
             }
         )
 
